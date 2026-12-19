@@ -8,7 +8,7 @@
 #   bench/tests.sh                 # tasks + seeds 0:300
 #   FUZZ_SEEDS=1000:1600 bench/tests.sh
 #   SKIP_BUILD=1 bench/tests.sh
-set -u
+set -u -o pipefail
 cd "$(dirname "$0")/.."
 export SCULTA="${SCULTA:-/home/user/ext/sculta/target/release/sculta}"
 export BOB="${BOB:-$PWD/bazel-bin/bob}"
