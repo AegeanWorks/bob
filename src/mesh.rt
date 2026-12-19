@@ -1269,6 +1269,8 @@ fn dv_dot(a: V3, b: V3) -> Real { a.dot(b) }
 fn dv_cross(a: V3, b: V3) -> V3 { a.cross(b) }
 #[inline(never)]
 fn dv_lerp(a: V3, b: V3, t: Real) -> V3 { a.lerp(b, t) }
+#[inline(never)]
+fn dv_norm(a: V3) -> V3 { a.norm() }
 
 #[inline(never)]
 fn edge_hash(k: u64) -> usize {
@@ -1403,27 +1405,26 @@ pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real,
     if mode != "twist" && mode != "taper" && mode != "bend" {
         return Err(cat!("deform: unknown mode '", mode, "' (expected bend|twist|taper|curve|lattice)"));
     }
-    let total = angle * PI / rl(180.0);
+    let total = deg(angle);
     let radius = span_t / total;
     let k = clamp(factor, rl(-0.95), rl(4.0));
     let (other, radial) = if ax == 0 { (b1, b2) } else if ax == 1 { (b1, b2.neg()) } else { (b2, b1) };
     for v in out.verts.iter_mut() {
         let rel = dv_sub((*v), c);
+        let along = dv_dot(rel, axis);
         if mode == "twist" {
-            let th = dv_dot(rel, axis) / span_t * total;
+            let th = along / span_t * total;
             let cs = th.cos();
             let sn = th.sin();
             let ru = dv_dot(rel, b1);
             let rv = dv_dot(rel, b2);
-            let along = dv_dot(rel, axis);
             *v = dv_add(dv_add(dv_add(c, dv_mul(axis, along)), dv_mul(b1, ru * cs - rv * sn)), dv_mul(b2, ru * sn + rv * cs));
         } else if mode == "taper" {
-            let along = dv_dot(rel, axis);
             let sc = fmax(rl(1.0) + k * (along / span_t + rl(0.5)), rl(0.05));
             let perp = dv_sub(rel, dv_mul(axis, along));
             *v = dv_add(dv_add(c, dv_mul(axis, along)), dv_mul(perp, sc));
         } else if total.abs() > rl(1e-5) {
-            let th = dv_dot(rel, axis) / radius;
+            let th = along / radius;
             let r = radius - dv_dot(rel, radial);
             *v = dv_add(dv_add(dv_add(c, dv_mul(axis, r * th.sin())), dv_mul(radial, radius - r * th.cos())), dv_mul(other, dv_dot(rel, other)));
         }
@@ -1452,30 +1453,27 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
     if total < rl(1e-6) {
         return Err(st("deform: curve path has zero length"));
     }
-    let mut norms: Vec<V3> = Vec::with_capacity(n);
-    let mut bins: Vec<V3> = Vec::with_capacity(n);
-    let t0 = dv_sub(path[1], path[0]).norm();
+    let mut frames: Vec<(V3, V3)> = Vec::with_capacity(n);
+    let t0 = dv_norm(dv_sub(path[1], path[0]));
     let mut cur_n = if t0.z.abs() < rl(0.9) {
-        dv_cross(t0, vf(0.0, 0.0, 1.0)).norm()
+        dv_norm(dv_cross(t0, vf(0.0, 0.0, 1.0)))
     } else {
-        dv_cross(t0, vf(0.0, 1.0, 0.0)).norm()
+        dv_norm(dv_cross(t0, vf(0.0, 1.0, 0.0)))
     };
-    let mut cur_b = dv_cross(t0, cur_n).norm();
-    norms.push(cur_n);
-    bins.push(cur_b);
+    let mut cur_b = dv_norm(dv_cross(t0, cur_n));
+    frames.push((cur_n, cur_b));
     let mut prev_t = t0;
     let mut i = 1;
     while i < n {
         let next_t = if i + 1 == n {
-            dv_sub(path[n - 1], path[n - 2]).norm()
+            dv_norm(dv_sub(path[n - 1], path[n - 2]))
         } else {
-            dv_sub(path[i + 1], path[i - 1]).norm()
+            dv_norm(dv_sub(path[i + 1], path[i - 1]))
         };
         cur_n = turn(cur_n, prev_t, next_t);
-        cur_b = dv_cross(next_t, cur_n).norm();
+        cur_b = dv_norm(dv_cross(next_t, cur_n));
         prev_t = next_t;
-        norms.push(cur_n);
-        bins.push(cur_b);
+        frames.push((cur_n, cur_b));
         i += 1;
     }
     let (lo, hi) = out.bbox();
@@ -1495,8 +1493,10 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
         let seg = fmax((*cum.at(idx + 1)) - (*cum.at(idx)), rl(1e-9));
         let frac = clamp((target - (*cum.at(idx))) / seg, rl(0.0), rl(1.0));
         let pp = dv_lerp(path[idx], path[idx + 1], frac);
-        let nn = dv_lerp(norms[idx], norms[idx + 1], frac).norm();
-        let nb = dv_lerp(bins[idx], bins[idx + 1], frac).norm();
+        let f0 = frames[idx];
+        let f1 = frames[idx + 1];
+        let nn = dv_norm(dv_lerp(f0.0, f1.0, frac));
+        let nb = dv_norm(dv_lerp(f0.1, f1.1, frac));
         *v = dv_add(dv_add(pp, dv_mul(nn, lx)), dv_mul(nb, ly));
     }
     deform_outward(&mut out);
