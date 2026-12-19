@@ -1366,14 +1366,6 @@ fn subdivide_for_deform(m: &Mesh, ax: usize, steps: usize) -> Mesh {
     out
 }
 
-#[inline(never)]
-fn deform_outward(m: &mut Mesh) {
-    if m.volume() < rl(0.0) {
-        for f in m.faces.iter_mut() {
-            f.reverse();
-        }
-    }
-}
 
 #[inline(never)]
 fn deform_axes(ax: usize) -> (V3, V3, V3) {
@@ -1429,7 +1421,7 @@ pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real,
             *v = dv_add(dv_add(dv_add(c, dv_mul(axis, r * th.sin())), dv_mul(radial, radius - r * th.cos())), dv_mul(other, dv_dot(rel, other)));
         }
     }
-    deform_outward(&mut out);
+    out.orient();
     Ok(out)
 }
 
@@ -1499,7 +1491,7 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
         let nb = dv_norm(dv_lerp(f0.1, f1.1, frac));
         *v = dv_add(dv_add(pp, dv_mul(nn, lx)), dv_mul(nb, ly));
     }
-    deform_outward(&mut out);
+    out.orient();
     Ok(out)
 }
 
@@ -1528,7 +1520,7 @@ pub fn deform_lattice(m: &Mesh, corners: &Vec<V3>) -> Result<Mesh, String> {
         let c1 = dv_lerp(c01, c11, w);
         *v = dv_lerp(c0, c1, t);
     }
-    deform_outward(&mut out);
+    out.orient();
     Ok(out)
 }
 
