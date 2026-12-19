@@ -1291,7 +1291,7 @@ fn edge_mid(keys: &mut Vec<u64>, vals: &mut Vec<u32>, mask: usize, a: u32, b: u3
         if k == u64::MAX {
             let p = dv_lerp((*verts.at(lo as usize)), *verts.at(hi as usize), rl(0.5));
             verts.push(p);
-            let id = (verts.len() - 1).u32();
+            let id = (verts.len().minus(1)).u32();
             *keys.at_mut(i) = key;
             *vals.at_mut(i) = id;
             return id;
@@ -1299,7 +1299,7 @@ fn edge_mid(keys: &mut Vec<u64>, vals: &mut Vec<u32>, mask: usize, a: u32, b: u3
         if k == key {
             return *vals.at(i);
         }
-        i = (i + 1) & mask;
+        i = i.plus(1) & mask;
     }
 }
 
@@ -1438,10 +1438,10 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
     cum.push(rl(0.0));
     let mut i = 1;
     while i < n {
-        cum.push((*cum.at(i - 1)) + dv_sub(path[i], path[i - 1]).len());
-        i += 1;
+        cum.push((*cum.at(i.minus(1))) + dv_sub(*path.at(i), *path.at(i.minus(1))).len());
+        i = i.plus(1);
     }
-    let total = *cum.at(n - 1);
+    let total = *cum.at(n.minus(1));
     if total < rl(1e-6) {
         return Err(st("deform: curve path has zero length"));
     }
@@ -1457,16 +1457,16 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
     let mut prev_t = t0;
     let mut i = 1;
     while i < n {
-        let next_t = if i + 1 == n {
-            dv_norm(dv_sub(path[n - 1], path[n - 2]))
+        let next_t = if i.plus(1) == n {
+            dv_norm(dv_sub(*path.at(n.minus(1)), *path.at(n.minus(2))))
         } else {
-            dv_norm(dv_sub(path[i + 1], path[i - 1]))
+            dv_norm(dv_sub(*path.at(i.plus(1)), *path.at(i.minus(1))))
         };
         cur_n = turn(cur_n, prev_t, next_t);
         cur_b = dv_norm(dv_cross(next_t, cur_n));
         prev_t = next_t;
         frames.push((cur_n, cur_b));
-        i += 1;
+        i = i.plus(1);
     }
     let (lo, hi) = out.bbox();
     let c = dv_mul(dv_add(lo, hi), rl(0.5));
@@ -1479,14 +1479,14 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
         let ly = dv_dot(rel, b2);
         let target = clamp(u, rl(0.0), rl(1.0)) * total;
         let mut idx = 0;
-        while idx + 2 < n && *cum.at(idx + 1) < target {
-            idx += 1;
+        while idx.plus(2) < n && *cum.at(idx.plus(1)) < target {
+            idx = idx.plus(1);
         }
-        let seg = fmax((*cum.at(idx + 1)) - (*cum.at(idx)), rl(1e-9));
+        let seg = fmax((*cum.at(idx.plus(1))) - (*cum.at(idx)), rl(1e-9));
         let frac = clamp((target - (*cum.at(idx))) / seg, rl(0.0), rl(1.0));
-        let pp = dv_lerp(path[idx], path[idx + 1], frac);
-        let f0 = frames[idx];
-        let f1 = frames[idx + 1];
+        let pp = dv_lerp(*path.at(idx), *path.at(idx.plus(1)), frac);
+        let f0 = *frames.at(idx);
+        let f1 = *frames.at(idx.plus(1));
         let nn = dv_norm(dv_lerp(f0.0, f1.0, frac));
         let nb = dv_norm(dv_lerp(f0.1, f1.1, frac));
         *v = dv_add(dv_add(pp, dv_mul(nn, lx)), dv_mul(nb, ly));
