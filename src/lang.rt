@@ -1390,16 +1390,22 @@ fn inst_scale(v: &Value) -> Option<V3> {
                 None
             }
         }
-        _ => match to_v3(v) {
-            Some(p) => {
-                if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() && p.x > rl(1e-9) && p.y > rl(1e-9) && p.z > rl(1e-9) {
-                    Some(p)
-                } else {
-                    None
-                }
+        Value::List(xs) => {
+            if xs.len() != 3 {
+                return None;
             }
-            None => None,
-        },
+            match to_v3(v) {
+                Some(p) => {
+                    if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() && p.x > rl(1e-9) && p.y > rl(1e-9) && p.z > rl(1e-9) {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -2206,6 +2212,21 @@ impl Interp {
                 let _ = a.kw("group");
                 let _ = a.kw("parent");
                 let base = a.word(99, "name", "inst");
+                let mut i = 0;
+                while i < xf.len() {
+                    let nm = cat!(base, "_", i);
+                    let mut exists = false;
+                    for (pn, m) in &self.scene.parts {
+                        let _ = m;
+                        if *pn == nm {
+                            exists = true;
+                        }
+                    }
+                    if exists {
+                        return Err(cat!("inst: part name '", nm, "' already exists"));
+                    }
+                    i += 1;
+                }
                 let mut i = 0;
                 while i < xf.len() {
                     let (pos, rot, sc) = xf[i];
