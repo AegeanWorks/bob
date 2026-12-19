@@ -926,6 +926,303 @@ pub fn tube(path_in: &Vec<V3>, r: Real, segs: usize, closed: bool) -> Mesh {
     m
 }
 
+/// Signed area of a closed 2D polygon.
+fn loop_area(p: &Vec<(Real, Real)>) -> Real {
+    let n = p.len();
+    let mut s = rl(0.0);
+    let mut i = 0;
+    while i < n {
+        let (x0, y0) = p[i];
+        let (x1, y1) = p[(i + 1) % n];
+        s += x0 * y1 - x1 * y0;
+        i += 1;
+    }
+    s
+}
+
+fn oriented_loop(pts: &Vec<(Real, Real)>) -> Vec<(Real, Real)> {
+    let mut out = pts.clone();
+    if loop_area(&out) < rl(0.0) {
+        out.reverse();
+    }
+    out
+}
+
+/// Resample a closed 2D polygon to `m` points along its perimeter.
+/// Shorter polygons gain points along their edges without dropping corners;
+/// longer ones are resampled evenly by arc length.
+fn resample_loop(pts: &Vec<(Real, Real)>, m: usize) -> Vec<(Real, Real)> {
+    let k = pts.len();
+    if k == m {
+        return pts.clone();
+    }
+    let mut lens: Vec<Real> = Vec::with_capacity(k);
+    let mut total = rl(0.0);
+    let mut i = 0;
+    while i < k {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[(i + 1) % k];
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let l = (dx * dx + dy * dy).sqrt();
+        lens.push(l);
+        total += l;
+        i += 1;
+    }
+    if total <= rl(1e-12) {
+        let mut out = Vec::with_capacity(m);
+        let mut j = 0;
+        while j < m {
+            out.push(pts[0]);
+            j += 1;
+        }
+        return out;
+    }
+    if k > m {
+        let mut out = Vec::with_capacity(m);
+        let mut j = 0;
+        while j < m {
+            let d = total * (j.f64()) / (m.f64());
+            let mut i = 0;
+            let mut acc = rl(0.0);
+            while i < k {
+                let l = lens[i];
+                if d <= acc + l || i + 1 == k {
+                    let t = if l > rl(0.0) { clamp((d - acc) / l, rl(0.0), rl(1.0)) } else { rl(0.0) };
+                    let (x0, y0) = pts[i];
+                    let (x1, y1) = pts[(i + 1) % k];
+                    out.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+                    break;
+                }
+                acc += l;
+                i += 1;
+            }
+            j += 1;
+        }
+        return out;
+    }
+    let extra = m - k;
+    let mut add: Vec<usize> = Vec::with_capacity(k);
+    let mut frac: Vec<Real> = Vec::with_capacity(k);
+    let mut used = 0;
+    let mut i = 0;
+    while i < k {
+        let exact = (extra.f64()) * lens[i] / total;
+        let n = exact.floor().to_usize();
+        add.push(n);
+        frac.push(exact - n.f64());
+        used += n;
+        i += 1;
+    }
+    let mut left = extra - used;
+    while left > 0 {
+        let mut best = 0;
+        let mut bf = rl(-1.0);
+        let mut i = 0;
+        while i < k {
+            if frac[i] > bf {
+                bf = frac[i];
+                best = i;
+            }
+            i += 1;
+        }
+        let slot = add.at_mut(best);
+        *slot = (*slot).plus(1);
+        *frac.at_mut(best) = rl(-1.0);
+        left -= 1;
+    }
+    let mut out = Vec::with_capacity(m);
+    let mut i = 0;
+    while i < k {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[(i + 1) % k];
+        out.push((x0, y0));
+        let n = add[i];
+        let mut j = 1;
+        while j <= n {
+            let t = (j.f64()) / ((n + 1).f64());
+            out.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Loft between closed 2D profiles placed at increasing or decreasing z heights.
+/// Sections with equal vertex counts connect corner-to-corner; mismatched counts are
+/// resampled to `segs` points and capped with flat end faces.
+pub fn loft(sections: &Vec<(Real, Vec<(Real, Real)>)>, segs: usize) -> Mesh {
+    let mut m = Mesh::new();
+    let ns = sections.len();
+    if ns < 2 {
+        return m;
+    }
+    let mut loops: Vec<Vec<(Real, Real)>> = Vec::with_capacity(ns);
+    let first_n = sections[0].1.len();
+    let mut same = first_n >= 3;
+    let mut i = 0;
+    while i < ns {
+        let p = &sections[i].1;
+        if p.len() < 3 {
+            return m;
+        }
+        if p.len() != first_n {
+            same = false;
+        }
+        loops.push(oriented_loop(p));
+        i += 1;
+    }
+    if !same {
+        let mut i = 0;
+        while i < ns {
+            let q = resample_loop(&loops[i], segs);
+            *loops.at_mut(i) = q;
+            i += 1;
+        }
+    }
+    let n = loops[0].len();
+    let mut i = 0;
+    while i < ns {
+        let z = sections[i].0;
+        let p = &loops[i];
+        let mut j = 0;
+        while j < n {
+            let (x, y) = p[j];
+            m.add_vert(v3(x, y, z));
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i + 1 < ns {
+        let a = i * n;
+        let b = (i + 1) * n;
+        let mut j = 0;
+        while j < n {
+            let jn = (j + 1) % n;
+            m.faces.push(vec![(a + j).u32(), (a + jn).u32(), (b + jn).u32(), (b + j).u32()]);
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut f0 = Vec::with_capacity(n);
+    let mut j = n;
+    while j > 0 {
+        j -= 1;
+        f0.push(j.u32());
+    }
+    m.faces.push(f0);
+    let mut f1 = Vec::with_capacity(n);
+    let mut j = 0;
+    while j < n {
+        f1.push((((ns - 1) * n) + j).u32());
+        j += 1;
+    }
+    m.faces.push(f1);
+    if m.volume() < rl(0.0) {
+        for f in m.faces.iter_mut() {
+            f.reverse();
+        }
+    }
+    m
+}
+
+/// Sweep a 2D profile along a 3D path using parallel-transport frames, with
+/// optional taper and twist. Open paths are capped at both ends.
+pub fn sweep(profile: &Vec<(Real, Real)>, path_in: &Vec<V3>, scale_end: Real, twist_deg: Real, closed: bool) -> Mesh {
+    let mut m = Mesh::new();
+    let mut prof = profile.clone();
+    if loop_area(&prof) < rl(0.0) {
+        prof.reverse();
+    }
+    let np = prof.len();
+    if np < 3 {
+        return m;
+    }
+    let tol = rl(1e-12);
+    let mut path: Vec<V3> = Vec::with_capacity(path_in.len());
+    for p in path_in {
+        if path.is_empty() || p.sub(path[path.len() - 1]).len() > tol {
+            path.push(*p);
+        }
+    }
+    if closed && path.len() > 2 && path[0].sub(path[path.len() - 1]).len() <= tol {
+        path.pop();
+    }
+    let n = path.len();
+    if n < 2 || (closed && n < 3) {
+        return m;
+    }
+    let mut prev_u = perp(path[1].sub(path[0]).norm());
+    let mut i = 0;
+    while i < n {
+        let has_in = closed || i > 0;
+        let has_out = closed || i + 1 < n;
+        let d_in = if has_in { path[i].sub(path[(i + n - 1) % n]).norm() } else { path[1].sub(path[0]).norm() };
+        let d_out = if has_out { path[(i + 1) % n].sub(path[i]).norm() } else { d_in };
+        let d_in = if has_in { d_in } else { d_out };
+        let bis = d_in.add(d_out);
+        let t = if bis.len() > rl(1e-9) { bis.norm() } else { d_in };
+        let c = fmax(t.dot(d_in), rl(0.25));
+        let bend = d_out.sub(d_in);
+        let k = if bend.len() > rl(1e-9) { bend.norm() } else { V3::zero() };
+        let u = prev_u.sub(t.mul(prev_u.dot(t))).norm();
+        let w = t.cross(u);
+        prev_u = u;
+        let frac = if n > 1 { Real((i.f64()) / ((n - 1).f64())) } else { rl(0.0) };
+        let sc = rl(1.0) + (scale_end - rl(1.0)) * frac;
+        let ang = twist_deg * frac * PI / rl(180.0);
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let mut j = 0;
+        while j < np {
+            let (px, py) = prof[j];
+            let rx = (px * ca - py * sa) * sc;
+            let ry = (px * sa + py * ca) * sc;
+            let mut q = u.mul(rx).add(w.mul(ry));
+            q = q.add(k.mul(q.dot(k) * (rl(1.0) / c - rl(1.0))));
+            m.add_vert(path[i].add(q));
+            j += 1;
+        }
+        i += 1;
+    }
+    let rings = if closed { n } else { n - 1 };
+    let mut i = 0;
+    while i < rings {
+        let a = i * np;
+        let b = ((i + 1) % n) * np;
+        let mut j = 0;
+        while j < np {
+            let jn = (j + 1) % np;
+            m.faces.push(vec![(a + j).u32(), (a + jn).u32(), (b + jn).u32(), (b + j).u32()]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if !closed {
+        let mut f0 = Vec::with_capacity(np);
+        let mut j = np;
+        while j > 0 {
+            j -= 1;
+            f0.push(j.u32());
+        }
+        m.faces.push(f0);
+        let mut f1 = Vec::with_capacity(np);
+        let mut j = 0;
+        while j < np {
+            f1.push((((n - 1) * np) + j).u32());
+            j += 1;
+        }
+        m.faces.push(f1);
+    }
+    if m.volume() < rl(0.0) {
+        for f in m.faces.iter_mut() {
+            f.reverse();
+        }
+    }
+    m
+}
+
 // ------------------------------------------------------------- diagnostics
 
 /// Spatial hash of points.

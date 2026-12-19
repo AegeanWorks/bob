@@ -152,8 +152,8 @@ More scenes are in [examples/](examples).
 - **Export:** GLB with PBR materials, lights and camera, plus STL and OBJ.
 
 The language follows Sculta-Pipe (Sculta was formerly Forma), and Sculta scripts that use only
-operations Bob has run unchanged. Bob does not have Sculta's `loft`, `sweep`, `sheet`, `deform`,
-`inst` or `text3d` yet, so many larger Sculta scenes don't run (see [Limits](#limits)).
+operations Bob has run unchanged. Bob does not have Sculta's `sheet`, `deform`, `inst` or `text3d`
+yet, so many larger Sculta scenes don't run (see [Limits](#limits)).
 
 ## Animation
 
@@ -233,7 +233,7 @@ Prerequisites are in [bench/README.md](bench/README.md).
   ([#34](https://github.com/bndrwe/bob/issues/34)), so the installer uses QEMU; if you set up
   Docker yourself, turn off "Use Rosetta" in Docker Desktop. The Windows installer has not yet been
   tried on a real PC.
-- **Not all of Sculta:** no `loft`, `sweep`, `sheet`, `deform`, `inst` or `text3d` yet, unknown
+- **Not all of Sculta:** no `sheet`, `deform`, `inst` or `text3d` yet, unknown
   options are not yet rejected, and bevels on outlines with many points are slow.
 - **Denoising:** Bob's denoiser is simple; for final frames Blender's OIDN denoiser is likely
   better.

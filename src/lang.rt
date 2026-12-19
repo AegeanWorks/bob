@@ -1171,6 +1171,32 @@ fn to_pts3(v: &Value) -> Option<Vec<V3>> {
     }
 }
 
+fn to_loft_sections(v: &Value) -> Option<Vec<(Real, Vec<(Real, Real)>)>> {
+    match v {
+        Value::List(xs) => {
+            let mut out = Vec::new();
+            for x in xs {
+                match x {
+                    Value::List(pair) => {
+                        if pair.len() != 2 {
+                            return None;
+                        }
+                        let z = match &pair[0] {
+                            Value::Num(n) => *n,
+                            _ => return None,
+                        };
+                        let pts = to_pts2(&pair[1])?;
+                        out.push((z, pts));
+                    }
+                    _ => return None,
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 /// A list of placements: either one (x, y, z) or a list of them.
 #[inline(never)]
 fn placements(v: &Value) -> Option<Vec<V3>> {
@@ -2679,6 +2705,51 @@ fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
             }
             tube(&path, r, 12, false)
         }
+        "sweep" => {
+            let profile = match a.get(0, "profile").and_then(to_pts2) { Some(x) => x, None => return Err(st("sweep: profile must be [(x, y), ...]")) };
+            let path = match a.get(1, "path").and_then(to_pts3) { Some(x) => x, None => return Err(st("sweep: path must be [(x, y, z), ...]")) };
+            if profile.len() < 3 {
+                return Err(st("sweep: profile needs at least three points"));
+            }
+            let scale_end = a.num(99, "scale_end", rl(1.0))?;
+            if !scale_end.is_finite() || scale_end <= rl(0.0) {
+                return Err(st("sweep: scale_end must be positive"));
+            }
+            let twist = a.num(99, "twist", rl(0.0))?;
+            if !twist.is_finite() {
+                return Err(st("sweep: twist must be finite"));
+            }
+            let m = sweep(&profile, &path, scale_end, twist, a.boolean(99, "closed", false));
+            if m.faces.is_empty() {
+                return Err(st("sweep: path needs at least 2 distinct points (3 when closed)"));
+            }
+            m
+        }
+        "loft" => {
+            let sections = match a.get(0, "sections").and_then(to_loft_sections) { Some(x) => x, None => return Err(st("loft: sections must be [(z, [(x, y), ...]), ...]")) };
+            if sections.len() < 2 {
+                return Err(st("loft: needs at least two sections"));
+            }
+            let first = sections[0].1.len();
+            let mut same = true;
+            let mut i = 0;
+            while i < sections.len() {
+                let k = sections[i].1.len();
+                if k < 3 {
+                    return Err(st("loft: each section needs at least three points"));
+                }
+                if k != first {
+                    same = false;
+                }
+                i += 1;
+            }
+            let exact = a.boolean(99, "exact", false);
+            if exact && !same {
+                return Err(st("loft: sections must have the same point count with exact=true"));
+            }
+            let segs = count_of(a, 99, "segs", rl(24.0), 8.0, 128.0)?;
+            loft(&sections, segs)
+        }
         "terrain" => {
             let sx = a.num(0, "sx", rl(10.0))?;
             let sy = a.num(1, "sy", sx)?;
@@ -2741,6 +2812,7 @@ math: + - * / // % ** sqrt sin cos tan asin acos atan atan2 exp log pow int floa
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz) degrees):
  box(sx,sy,sz) cyl(r,h,segs=32,axis=z) cone(r0,r1,h) sphere(r,segs=32,rings=16) icosphere(r,subdiv) torus(R,r) pipe(ro,ri,h)
  revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) polygon(n,r,h) tube([(x,y,z),...],r) arc_tube(center=,rx=,rz=,start=,end=,r=) plane(sx,sy)
+ loft([(z, [(x,y),...]),...],segs=24,exact=false) sweep([(x,y),...], [(x,y,z),...],scale_end=1.0,twist=0.0,closed=false)
  terrain(sx,sy,height,res=128,seed=0,octaves=6,ridged=false,falloff=0..0.5,scale=feature size,flat=(x,y,r) lake basin): solid heightfield, flat ground at z=0
 Ops: add(b,at=) cut(b,at=) intersect(b)  (also a+b, a-b, a*b)  mirror(x|y|z) array(n,step) radial(n,r=,axis=)
  bevel(vertical|top_rim|bottom_rim|outer_rim|rim|convex|all, w, segs=1) fillet(same args, segs=4) shell(t,open_top=true) solidify(t) offset(t) subsurf(levels)
