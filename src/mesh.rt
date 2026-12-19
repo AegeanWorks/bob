@@ -1258,6 +1258,19 @@ pub fn spline(p: &Vec<V3>, n: usize, closed: bool) -> Vec<V3> {
 }
 
 #[inline(never)]
+fn dv_add(a: V3, b: V3) -> V3 { a.add(b) }
+#[inline(never)]
+fn dv_sub(a: V3, b: V3) -> V3 { a.sub(b) }
+#[inline(never)]
+fn dv_mul(a: V3, s: Real) -> V3 { a.mul(s) }
+#[inline(never)]
+fn dv_dot(a: V3, b: V3) -> Real { a.dot(b) }
+#[inline(never)]
+fn dv_cross(a: V3, b: V3) -> V3 { a.cross(b) }
+#[inline(never)]
+fn dv_lerp(a: V3, b: V3, t: Real) -> V3 { a.lerp(b, t) }
+
+#[inline(never)]
 fn edge_hash(k: u64) -> usize {
     let mut h = k;
     h ^= h >> 33;
@@ -1274,7 +1287,7 @@ fn edge_mid(keys: &mut Vec<u64>, vals: &mut Vec<u32>, mask: usize, a: u32, b: u3
     loop {
         let k = *keys.at(i);
         if k == u64::MAX {
-            let p = (*verts.at(lo as usize)).lerp(*verts.at(hi as usize), rl(0.5));
+            let p = dv_lerp((*verts.at(lo as usize)), *verts.at(hi as usize), rl(0.5));
             verts.push(p);
             let id = (verts.len() - 1).u32();
             *keys.at_mut(i) = key;
@@ -1299,7 +1312,7 @@ fn subdivide_for_deform(m: &Mesh, ax: usize, steps: usize) -> Mesh {
         steps
     };
     let (lo, hi) = m.bbox();
-    let span = hi.sub(lo).axis(ax);
+    let span = dv_sub(hi, lo).axis(ax);
     let target = fmax(span / ax_steps.f64(), rl(1e-4));
     let limit = target * target * rl(1.3225);
     let (mut verts, mut tris) = m.tri_mesh();
@@ -1310,9 +1323,9 @@ fn subdivide_for_deform(m: &Mesh, ax: usize, steps: usize) -> Mesh {
             let a = *verts.at(t[0] as usize);
             let b = *verts.at(t[1] as usize);
             let c = *verts.at(t[2] as usize);
-            max_e2 = fmax(max_e2, a.sub(b).len2());
-            max_e2 = fmax(max_e2, b.sub(c).len2());
-            max_e2 = fmax(max_e2, c.sub(a).len2());
+            max_e2 = fmax(max_e2, dv_sub(a, b).len2());
+            max_e2 = fmax(max_e2, dv_sub(b, c).len2());
+            max_e2 = fmax(max_e2, dv_sub(c, a).len2());
         }
         if max_e2 <= limit || tris.len().times(4) > 40000 {
             break;
@@ -1374,9 +1387,6 @@ fn deform_axes(ax: usize) -> (V3, V3, V3) {
 /// Non-linear simple deform along an axis: bend, twist or taper.
 #[inline(never)]
 pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real, subdivs: usize) -> Result<Mesh, String> {
-    if m.faces.is_empty() {
-        return Err(st("deform: empty mesh"));
-    }
     let steps = if subdivs > 0 {
         if subdivs < 2 { 2 } else if subdivs > 24 { 24 } else { subdivs }
     } else if mode == "taper" {
@@ -1387,30 +1397,30 @@ pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real,
     };
     let mut out = subdivide_for_deform(m, ax, steps);
     let (lo, hi) = out.bbox();
-    let c = lo.add(hi).mul(rl(0.5));
+    let c = dv_mul(dv_add(lo, hi), rl(0.5));
     let (axis, b1, b2) = deform_axes(ax);
-    let span_t = fmax(hi.sub(lo).dot(axis), rl(1e-6));
+    let span_t = fmax(dv_dot(dv_sub(hi, lo), axis), rl(1e-6));
     if mode == "twist" {
         let total = angle * PI / rl(180.0);
         for v in out.verts.iter_mut() {
-            let rel = (*v).sub(c);
-            let u = rel.dot(axis) / span_t;
+            let rel = dv_sub((*v), c);
+            let u = dv_dot(rel, axis) / span_t;
             let th = u * total;
             let cs = th.cos();
             let sn = th.sin();
-            let ru = rel.dot(b1);
-            let rv = rel.dot(b2);
-            let along = rel.dot(axis);
-            *v = c.add(axis.mul(along)).add(b1.mul(ru * cs - rv * sn)).add(b2.mul(ru * sn + rv * cs));
+            let ru = dv_dot(rel, b1);
+            let rv = dv_dot(rel, b2);
+            let along = dv_dot(rel, axis);
+            *v = dv_add(dv_add(dv_add(c, dv_mul(axis, along)), dv_mul(b1, ru * cs - rv * sn)), dv_mul(b2, ru * sn + rv * cs));
         }
     } else if mode == "taper" {
         let k = clamp(factor, rl(-0.95), rl(4.0));
         for v in out.verts.iter_mut() {
-            let rel = (*v).sub(c);
-            let along = rel.dot(axis);
+            let rel = dv_sub((*v), c);
+            let along = dv_dot(rel, axis);
             let sc = fmax(rl(1.0) + k * (along / span_t + rl(0.5)), rl(0.05));
-            let perp = rel.sub(axis.mul(along));
-            *v = c.add(axis.mul(along)).add(perp.mul(sc));
+            let perp = dv_sub(rel, dv_mul(axis, along));
+            *v = dv_add(dv_add(c, dv_mul(axis, along)), dv_mul(perp, sc));
         }
     } else if mode == "bend" {
         let total = angle * PI / rl(180.0);
@@ -1418,10 +1428,10 @@ pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real,
             let radius = span_t / total;
             let (other, radial) = if ax == 0 { (b1, b2) } else if ax == 1 { (b1, b2.neg()) } else { (b2, b1) };
             for v in out.verts.iter_mut() {
-                let rel = (*v).sub(c);
-                let th = rel.dot(axis) / radius;
-                let r = radius - rel.dot(radial);
-                *v = c.add(axis.mul(r * th.sin())).add(radial.mul(radius - r * th.cos())).add(other.mul(rel.dot(other)));
+                let rel = dv_sub((*v), c);
+                let th = dv_dot(rel, axis) / radius;
+                let r = radius - dv_dot(rel, radial);
+                *v = dv_add(dv_add(dv_add(c, dv_mul(axis, r * th.sin())), dv_mul(radial, radius - r * th.cos())), dv_mul(other, dv_dot(rel, other)));
             }
         }
     } else {
@@ -1434,14 +1444,8 @@ pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real,
 /// Bend a mesh along a 3D polyline using parallel-transport frames.
 #[inline(never)]
 pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String> {
-    if m.faces.is_empty() {
-        return Err(st("deform: empty mesh"));
-    }
     if path.len() < 2 {
         return Err(st("deform: curve path needs at least 2 points"));
-    }
-    if path.len() > 256 {
-        return Err(st("deform: curve path exceeds 256 points"));
     }
     let steps = if path.len() < 8 { 8 } else if path.len() > 24 { 24 } else { path.len() };
     let mut out = subdivide_for_deform(m, ax, steps);
@@ -1450,7 +1454,7 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
     cum.push(rl(0.0));
     let mut i = 1;
     while i < n {
-        cum.push((*cum.at(i - 1)) + path[i].sub(path[i - 1]).len());
+        cum.push((*cum.at(i - 1)) + dv_sub(path[i], path[i - 1]).len());
         i += 1;
     }
     let total = *cum.at(n - 1);
@@ -1459,39 +1463,39 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
     }
     let mut norms: Vec<V3> = Vec::with_capacity(n);
     let mut bins: Vec<V3> = Vec::with_capacity(n);
-    let t0 = path[1].sub(path[0]).norm();
+    let t0 = dv_sub(path[1], path[0]).norm();
     let mut cur_n = if t0.z.abs() < rl(0.9) {
-        t0.cross(vf(0.0, 0.0, 1.0)).norm()
+        dv_cross(t0, vf(0.0, 0.0, 1.0)).norm()
     } else {
-        t0.cross(vf(0.0, 1.0, 0.0)).norm()
+        dv_cross(t0, vf(0.0, 1.0, 0.0)).norm()
     };
-    let mut cur_b = t0.cross(cur_n).norm();
+    let mut cur_b = dv_cross(t0, cur_n).norm();
     norms.push(cur_n);
     bins.push(cur_b);
     let mut prev_t = t0;
     let mut i = 1;
     while i < n {
         let next_t = if i + 1 == n {
-            path[n - 1].sub(path[n - 2]).norm()
+            dv_sub(path[n - 1], path[n - 2]).norm()
         } else {
-            path[i + 1].sub(path[i - 1]).norm()
+            dv_sub(path[i + 1], path[i - 1]).norm()
         };
         cur_n = turn(cur_n, prev_t, next_t);
-        cur_b = next_t.cross(cur_n).norm();
+        cur_b = dv_cross(next_t, cur_n).norm();
         prev_t = next_t;
         norms.push(cur_n);
         bins.push(cur_b);
         i += 1;
     }
     let (lo, hi) = out.bbox();
-    let c = lo.add(hi).mul(rl(0.5));
+    let c = dv_mul(dv_add(lo, hi), rl(0.5));
     let (axis, b1, b2) = deform_axes(ax);
-    let span_t = fmax(hi.sub(lo).dot(axis), rl(1e-6));
+    let span_t = fmax(dv_dot(dv_sub(hi, lo), axis), rl(1e-6));
     for v in out.verts.iter_mut() {
-        let rel = (*v).sub(c);
-        let u = rel.dot(axis) / span_t + rl(0.5);
-        let lx = rel.dot(b1);
-        let ly = rel.dot(b2);
+        let rel = dv_sub((*v), c);
+        let u = dv_dot(rel, axis) / span_t + rl(0.5);
+        let lx = dv_dot(rel, b1);
+        let ly = dv_dot(rel, b2);
         let target = clamp(u, rl(0.0), rl(1.0)) * total;
         let mut idx = 0;
         while idx + 2 < n && *cum.at(idx + 1) < target {
@@ -1499,10 +1503,10 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
         }
         let seg = fmax((*cum.at(idx + 1)) - (*cum.at(idx)), rl(1e-9));
         let frac = clamp((target - (*cum.at(idx))) / seg, rl(0.0), rl(1.0));
-        let pp = path[idx].lerp(path[idx + 1], frac);
-        let nn = norms[idx].lerp(norms[idx + 1], frac).norm();
-        let nb = bins[idx].lerp(bins[idx + 1], frac).norm();
-        *v = pp.add(nn.mul(lx)).add(nb.mul(ly));
+        let pp = dv_lerp(path[idx], path[idx + 1], frac);
+        let nn = dv_lerp(norms[idx], norms[idx + 1], frac).norm();
+        let nb = dv_lerp(bins[idx], bins[idx + 1], frac).norm();
+        *v = dv_add(dv_add(pp, dv_mul(nn, lx)), dv_mul(nb, ly));
     }
     deform_outward(&mut out);
     Ok(out)
@@ -1511,15 +1515,12 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
 /// Trilinear free-form lattice deform: 8 corners in (x, y, z) bit order.
 #[inline(never)]
 pub fn deform_lattice(m: &Mesh, corners: &Vec<V3>) -> Result<Mesh, String> {
-    if m.faces.is_empty() {
-        return Err(st("deform: empty mesh"));
-    }
     if corners.len() != 8 {
         return Err(st("deform: lattice requires exactly 8 corner points"));
     }
     let mut out = subdivide_for_deform(m, 2, 6);
     let (lo, hi) = out.bbox();
-    let sz = hi.sub(lo);
+    let sz = dv_sub(hi, lo);
     let sx = fmax(sz.x, rl(1e-6));
     let sy = fmax(sz.y, rl(1e-6));
     let sz_l = fmax(sz.z, rl(1e-6));
@@ -1528,13 +1529,13 @@ pub fn deform_lattice(m: &Mesh, corners: &Vec<V3>) -> Result<Mesh, String> {
         let u = clamp((p.x - lo.x) / sx, rl(0.0), rl(1.0));
         let w = clamp((p.y - lo.y) / sy, rl(0.0), rl(1.0));
         let t = clamp((p.z - lo.z) / sz_l, rl(0.0), rl(1.0));
-        let c00 = corners[0].lerp(corners[1], u);
-        let c10 = corners[2].lerp(corners[3], u);
-        let c01 = corners[4].lerp(corners[5], u);
-        let c11 = corners[6].lerp(corners[7], u);
-        let c0 = c00.lerp(c10, w);
-        let c1 = c01.lerp(c11, w);
-        *v = c0.lerp(c1, t);
+        let c00 = dv_lerp(corners[0], corners[1], u);
+        let c10 = dv_lerp(corners[2], corners[3], u);
+        let c01 = dv_lerp(corners[4], corners[5], u);
+        let c11 = dv_lerp(corners[6], corners[7], u);
+        let c0 = dv_lerp(c00, c10, w);
+        let c1 = dv_lerp(c01, c11, w);
+        *v = dv_lerp(c0, c1, t);
     }
     deform_outward(&mut out);
     Ok(out)

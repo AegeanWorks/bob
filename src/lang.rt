@@ -2199,6 +2199,9 @@ impl Interp {
                 m
             }
             18 => {
+                if m.faces.is_empty() {
+                    return Err(st("deform: empty mesh"));
+                }
                 let mode = a.word(1, "mode", "");
                 if mode.is_empty() {
                     return Err(st("deform: missing mode (bend|twist|taper|curve|lattice)"));
