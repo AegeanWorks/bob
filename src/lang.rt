@@ -1423,16 +1423,12 @@ fn inst_scale(v: &Value) -> Option<V3> {
 
 #[inline(never)]
 fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
-    let atv = match a.kw("at") {
-        Some(v) => Some(v),
-        None => match a.kw("pos") {
-            Some(v) => Some(v),
-            None => a.get(1, "at"),
-        },
-    };
-    let atv = match atv {
+    let atv = match a.kw("pos") {
         Some(v) => v,
-        None => return Err(st("inst: missing at=(x,y,z) or at=[(x,y,z), ...]")),
+        None => match a.get(1, "at") {
+            Some(v) => v,
+            None => return Err(st("inst: missing at=(x,y,z) or at=[(x,y,z), ...]")),
+        },
     };
     let positions = match placements(atv) {
         Some(x) => x,
@@ -1442,13 +1438,7 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
     if n == 0 {
         return Err(st("inst: at list must not be empty"));
     }
-    let rv = match a.kw("rot") {
-        Some(v) => Some(v),
-        None => match a.kw("rotate") {
-            Some(v) => Some(v),
-            None => a.get(2, "rot"),
-        },
-    };
+    let rv = a.get(2, "rot");
     let rdef = vf(0.0, 0.0, 0.0);
     let rots: Vec<V3> = match rv {
         None => inst_repeat(rdef, n),
