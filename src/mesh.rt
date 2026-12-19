@@ -943,7 +943,15 @@ fn loop_area(p: &Vec<(Real, Real)>) -> Real {
 fn oriented_loop(pts: &Vec<(Real, Real)>) -> Vec<(Real, Real)> {
     let mut out = pts.clone();
     if loop_area(&out) < rl(0.0) {
-        out.reverse();
+        let k = out.len();
+        let mut fixed = Vec::with_capacity(k);
+        fixed.push(*out.at(0));
+        let mut i = k;
+        while i > 1 {
+            i -= 1;
+            fixed.push(*out.at(i));
+        }
+        out = fixed;
     }
     out
 }
@@ -1154,6 +1162,11 @@ pub fn sweep(profile: &Vec<(Real, Real)>, path_in: &Vec<V3>, scale_end: Real, tw
     if n < 2 || (closed && n < 3) {
         return m;
     }
+    let mut tangs: Vec<V3> = Vec::with_capacity(n);
+    let mut bends: Vec<V3> = Vec::with_capacity(n);
+    let mut mitres: Vec<Real> = Vec::with_capacity(n);
+    let mut us: Vec<V3> = Vec::with_capacity(n);
+    let mut ws: Vec<V3> = Vec::with_capacity(n);
     let mut prev_u = perp(path[1].sub(path[0]).norm());
     let mut i = 0;
     while i < n {
@@ -1170,6 +1183,53 @@ pub fn sweep(profile: &Vec<(Real, Real)>, path_in: &Vec<V3>, scale_end: Real, tw
         let u = prev_u.sub(t.mul(prev_u.dot(t))).norm();
         let w = t.cross(u);
         prev_u = u;
+        tangs.push(t);
+        bends.push(k);
+        mitres.push(c);
+        us.push(u);
+        ws.push(w);
+        i += 1;
+    }
+    if closed {
+        let t0 = *tangs.at(0);
+        let t1 = *tangs.at(n - 1);
+        let mut u_end = *us.at(n - 1);
+        let axis = t1.cross(t0);
+        let sa = axis.len();
+        if sa > rl(1e-9) {
+            let k = axis.norm();
+            let dot = clamp(t1.dot(t0), rl(-1.0), rl(1.0));
+            let ang = sa.atan2(dot);
+            let sn = ang.sin();
+            let cr = ang.cos();
+            let kd = k.dot(u_end);
+            u_end = u_end.mul(cr).add(k.cross(u_end).mul(sn)).add(k.mul(kd * (rl(1.0) - cr)));
+        }
+        u_end = u_end.sub(t0.mul(u_end.dot(t0))).norm();
+        let u0 = *us.at(0);
+        let dot0 = clamp(u_end.dot(u0), rl(-1.0), rl(1.0));
+        let residual = t0.dot(u_end.cross(u0)).atan2(dot0);
+        let mut j = 1;
+        while j < n {
+            let frac = Real((j.f64()) / ((n - 1).f64()));
+            let ang = residual * frac;
+            let sn = ang.sin();
+            let cr = ang.cos();
+            let t = *tangs.at(j);
+            let u = *us.at(j);
+            let kd = t.dot(u);
+            let u2 = u.mul(cr).add(t.cross(u).mul(sn)).add(t.mul(kd * (rl(1.0) - cr))).norm();
+            *us.at_mut(j) = u2;
+            *ws.at_mut(j) = t.cross(u2).norm();
+            j += 1;
+        }
+    }
+    let mut i = 0;
+    while i < n {
+        let u = *us.at(i);
+        let w = *ws.at(i);
+        let k = *bends.at(i);
+        let c = *mitres.at(i);
         let frac = if n > 1 { Real((i.f64()) / ((n - 1).f64())) } else { rl(0.0) };
         let sc = rl(1.0) + (scale_end - rl(1.0)) * frac;
         let ang = twist_deg * frac * PI / rl(180.0);
