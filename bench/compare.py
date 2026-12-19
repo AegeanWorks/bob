@@ -19,6 +19,7 @@ def last_name(src):
 
 
 REPS = int(os.environ.get("REPS", "5"))
+TIMEOUT = float(os.environ.get("COMPARE_TIMEOUT", "10"))
 
 
 def run(binary, path):
@@ -26,7 +27,12 @@ def run(binary, path):
     best = None
     times = []
     for _ in range(REPS):
-        out = subprocess.run([binary, "eval", "--json", path], capture_output=True, text=True)
+        try:
+            out = subprocess.run([binary, "eval", "--json", path], capture_output=True, text=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "timeout"}
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
         try:
             d = json.loads(out.stdout)
         except Exception:
