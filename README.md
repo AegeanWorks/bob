@@ -141,6 +141,7 @@ More scenes are in [examples/](examples).
 - **Checks:** every part reports watertightness, non-manifold and boundary edges, shell count,
   genus, volume, area and bounding box, and where a leak or a stray piece is, so an agent can see
   its own mistakes and fix them.
+  `--strict` also rejects parts whose surfaces intersect themselves (`eval`, `render`).
 - **Materials:** a Principled-style BSDF (metal, roughness, glass, clearcoat, sheen, emission) with
   energy-conserving rough metals, measured metal edge tints, brushed metal and subsurface
   scattering for porcelain, marble and wax. Procedural shaders

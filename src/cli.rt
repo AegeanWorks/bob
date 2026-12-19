@@ -18,6 +18,7 @@ struct Opts {
     outs: Vec<String>,
     renders: Vec<String>,
     scene: bool,
+    strict: bool,
     spp: usize,
     size: (usize, usize),
     script: String,
@@ -108,13 +109,13 @@ fn complain(e: &str) {
 fn usage() -> String {
     st(
         "bob - headless 3D modeling + lighting/rendering engine for AI agents\n\
-         usage:\n  bob eval [--json] [--out FILE.glb|.stl|.obj]... [--render FILE.png|.gif|.y4m] [--scene] [--spp N] [--size WxH] [--frames N] [--fps F] [SCRIPT|-]\n  \
+         usage:\n  bob eval [--json] [--out FILE.glb|.stl|.obj]... [--render FILE.png|.gif|.y4m] [--scene] [--strict|--no-strict] [--spp N] [--size WxH] [--frames N] [--fps F] [SCRIPT|-]\n  \
          bob render --out FILE.png|.gif|.y4m [--spp N] [--size WxH] [--frames N] [--fps F] SCRIPT\n  bob inspect FILE.stl|FILE.obj\n  bob spec\n  bob version",
     )
 }
 
 fn parse_opts(args: &Vec<String>, start: usize) -> Result<Opts, String> {
-    let mut o = Opts { json: false, outs: Vec::new(), renders: Vec::new(), scene: false, spp: 0, size: (0, 0), script: st("-"), quiet: false, frames: 0, fps: 0 };
+    let mut o = Opts { json: false, outs: Vec::new(), renders: Vec::new(), scene: false, strict: false, spp: 0, size: (0, 0), script: st("-"), quiet: false, frames: 0, fps: 0 };
     let mut i = start;
     while i < args.len() {
         let a = args[i].as_str();
@@ -129,7 +130,8 @@ fn parse_opts(args: &Vec<String>, start: usize) -> Result<Opts, String> {
             "--json" => o.json = true,
             "--quiet" | "-q" => o.quiet = true,
             "--scene" => o.scene = true,
-            "--strict" | "--no-strict" => {}
+            "--strict" => o.strict = true,
+            "--no-strict" => o.strict = false,
             "--out" | "-o" => {
                 let v = next(i)?;
                 if ends_with_ci(&v, ".png") || ends_with_ci(&v, ".gif") || ends_with_ci(&v, ".y4m") {
@@ -234,6 +236,13 @@ fn eval_at(it: &mut Interp, src: &str, o: &Opts, f: usize, n: usize, fps: usize)
     *it = Interp::new();
     it.time = [rl(f.f64()), rl(n.f64()), rl(fps.f64())];
     it.run(src)?;
+    if o.strict {
+        for (name, m) in &it.scene.parts {
+            if has_self_intersections(m) {
+                return Err(cat!(name.as_str(), ": self-intersecting surface"));
+            }
+        }
+    }
     let r = &mut it.scene.render;
     if o.spp > 0 {
         r.spp = o.spp;
