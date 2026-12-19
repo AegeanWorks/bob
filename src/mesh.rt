@@ -1257,6 +1257,311 @@ pub fn spline(p: &Vec<V3>, n: usize, closed: bool) -> Vec<V3> {
     out
 }
 
+fn edge_hash(k: u64) -> usize {
+    let mut h = k;
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h as usize
+}
+
+fn edge_mid(keys: &mut Vec<u64>, vals: &mut Vec<u32>, mask: usize, a: u32, b: u32, verts: &mut Vec<V3>) -> u32 {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let key = ((lo as u64) << 32) | (hi as u64);
+    let mut i = edge_hash(key) & mask;
+    loop {
+        let k = *keys.at(i);
+        if k == u64::MAX {
+            let p = (*verts.at(lo as usize)).add(*verts.at(hi as usize)).mul(rl(0.5));
+            verts.push(p);
+            let id = (verts.len() - 1).u32();
+            *keys.at_mut(i) = key;
+            *vals.at_mut(i) = id;
+            return id;
+        }
+        if k == key {
+            return *vals.at(i);
+        }
+        i = (i + 1) & mask;
+    }
+}
+
+/// Triangulate and uniformly midpoint-subdivide until edges along `ax` are about span/steps.
+fn subdivide_for_deform(m: &Mesh, ax: usize, steps: usize) -> Mesh {
+    let ax_steps = if steps < 1 {
+        1
+    } else if steps > 24 {
+        24
+    } else {
+        steps
+    };
+    let (lo, hi) = m.bbox();
+    let span = hi.sub(lo).axis(ax);
+    let target = fmax(span / ax_steps.f64(), rl(1e-4));
+    let limit = target * target * rl(1.3225);
+    let (mut verts, mut tris) = m.tri_mesh();
+    let mut pass = 0;
+    while pass < 4 {
+        let mut max_e2 = rl(0.0);
+        for t in &tris {
+            let a = *verts.at(t[0] as usize);
+            let b = *verts.at(t[1] as usize);
+            let c = *verts.at(t[2] as usize);
+            max_e2 = fmax(max_e2, a.sub(b).len2());
+            max_e2 = fmax(max_e2, b.sub(c).len2());
+            max_e2 = fmax(max_e2, c.sub(a).len2());
+        }
+        if max_e2 <= limit || tris.len().times(4) > 40000 {
+            break;
+        }
+        let mut cap = 64;
+        while cap < tris.len().times(4) {
+            cap = cap.times(2);
+        }
+        let mask = cap.minus(1);
+        let mut keys: Vec<u64> = vec![u64::MAX; cap];
+        let mut vals: Vec<u32> = vec![0u32; cap];
+        let mut ntris: Vec<[u32; 3]> = Vec::with_capacity(tris.len().times(4));
+        for t in &tris {
+            let a = t[0];
+            let b = t[1];
+            let c = t[2];
+            let ab = edge_mid(&mut keys, &mut vals, mask, a, b, &mut verts);
+            let bc = edge_mid(&mut keys, &mut vals, mask, b, c, &mut verts);
+            let ca = edge_mid(&mut keys, &mut vals, mask, c, a, &mut verts);
+            ntris.push([a, ab, ca]);
+            ntris.push([ab, b, bc]);
+            ntris.push([ca, bc, c]);
+            ntris.push([ab, bc, ca]);
+        }
+        tris = ntris;
+        pass += 1;
+    }
+    let mut out = Mesh::new();
+    out.verts = verts;
+    out.faces = Vec::with_capacity(tris.len());
+    for t in &tris {
+        out.faces.push(vec![t[0], t[1], t[2]]);
+    }
+    out.mat = m.mat.clone();
+    out.smooth = m.smooth;
+    out
+}
+
+fn deform_outward(m: &mut Mesh) {
+    if m.volume() < rl(0.0) {
+        for f in m.faces.iter_mut() {
+            f.reverse();
+        }
+    }
+}
+
+/// Non-linear simple deform along an axis: bend, twist or taper.
+pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real, subdivs: usize) -> Result<Mesh, String> {
+    if m.faces.is_empty() {
+        return Err(st("deform: empty mesh"));
+    }
+    let steps = if subdivs > 0 {
+        if subdivs < 2 { 2 } else if subdivs > 24 { 24 } else { subdivs }
+    } else if mode == "taper" {
+        8
+    } else {
+        let a = (angle.abs() / rl(12.0)).ceil();
+        if a < rl(8.0) { 8 } else if a > rl(24.0) { 24 } else { a.to_usize() }
+    };
+    let mut out = subdivide_for_deform(m, ax, steps);
+    let (lo, hi) = out.bbox();
+    let c = lo.add(hi).mul(rl(0.5));
+    let min_t = lo.axis(ax);
+    let span_t = fmax(hi.sub(lo).axis(ax), rl(1e-6));
+    if mode == "twist" {
+        let total = angle * PI / rl(180.0);
+        for v in out.verts.iter_mut() {
+            let p = *v;
+            let rel = p.sub(c);
+            let u = (p.axis(ax) - min_t) / span_t - rl(0.5);
+            let th = u * total;
+            let cs = th.cos();
+            let sn = th.sin();
+            if ax == 0 {
+                *v = v3(p.x, c.y + rel.y * cs - rel.z * sn, c.z + rel.y * sn + rel.z * cs);
+            } else if ax == 1 {
+                *v = v3(c.x + rel.x * cs + rel.z * sn, p.y, c.z - rel.x * sn + rel.z * cs);
+            } else {
+                *v = v3(c.x + rel.x * cs - rel.y * sn, c.y + rel.x * sn + rel.y * cs, p.z);
+            }
+        }
+    } else if mode == "taper" {
+        let k = clamp(factor, rl(-0.95), rl(4.0));
+        for v in out.verts.iter_mut() {
+            let p = *v;
+            let rel = p.sub(c);
+            let u = (p.axis(ax) - min_t) / span_t;
+            let sc = fmax(rl(1.0) + k * u, rl(0.05));
+            if ax == 0 {
+                *v = v3(p.x, c.y + rel.y * sc, c.z + rel.z * sc);
+            } else if ax == 1 {
+                *v = v3(c.x + rel.x * sc, p.y, c.z + rel.z * sc);
+            } else {
+                *v = v3(c.x + rel.x * sc, c.y + rel.y * sc, p.z);
+            }
+        }
+    } else if mode == "bend" {
+        let total = angle * PI / rl(180.0);
+        if total.abs() > rl(1e-5) {
+            let radius = span_t / total;
+            for v in out.verts.iter_mut() {
+                let p = *v;
+                let rel = p.sub(c);
+                if ax == 0 {
+                    let th = rel.x / radius;
+                    let r = radius - rel.z;
+                    *v = v3(c.x + r * th.sin(), p.y, c.z + radius - r * th.cos());
+                } else if ax == 1 {
+                    let th = rel.y / radius;
+                    let r = radius - rel.z;
+                    *v = v3(p.x, c.y + r * th.sin(), c.z + radius - r * th.cos());
+                } else {
+                    let th = rel.z / radius;
+                    let r = radius - rel.x;
+                    *v = v3(c.x + radius - r * th.cos(), p.y, c.z + r * th.sin());
+                }
+            }
+        }
+    } else {
+        return Err(cat!("deform: unknown mode '", mode, "' (expected bend|twist|taper|curve|lattice)"));
+    }
+    deform_outward(&mut out);
+    Ok(out)
+}
+
+/// Bend a mesh along a 3D polyline using parallel-transport frames.
+pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String> {
+    if m.faces.is_empty() {
+        return Err(st("deform: empty mesh"));
+    }
+    if path.len() < 2 {
+        return Err(st("deform: curve path needs at least 2 points"));
+    }
+    if path.len() > 256 {
+        return Err(st("deform: curve path exceeds 256 points"));
+    }
+    let steps = if path.len() < 8 { 8 } else if path.len() > 24 { 24 } else { path.len() };
+    let mut out = subdivide_for_deform(m, ax, steps);
+    let n = path.len();
+    let mut cum: Vec<Real> = Vec::with_capacity(n);
+    cum.push(rl(0.0));
+    let mut i = 1;
+    while i < n {
+        cum.push((*cum.at(i - 1)) + path[i].sub(path[i - 1]).len());
+        i += 1;
+    }
+    let total = *cum.at(n - 1);
+    if total < rl(1e-6) {
+        return Err(st("deform: curve path has zero length"));
+    }
+    let mut tang: Vec<V3> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        let t = if i == 0 {
+            path[1].sub(path[0])
+        } else if i + 1 == n {
+            path[n - 1].sub(path[n - 2])
+        } else {
+            path[i + 1].sub(path[i - 1])
+        };
+        tang.push(t.norm());
+        i += 1;
+    }
+    let mut norms: Vec<V3> = Vec::with_capacity(n);
+    let mut bins: Vec<V3> = Vec::with_capacity(n);
+    let t0 = tang[0];
+    let mut cur_n = if t0.z.abs() < rl(0.9) {
+        t0.cross(vf(0.0, 0.0, 1.0)).norm()
+    } else {
+        t0.cross(vf(0.0, 1.0, 0.0)).norm()
+    };
+    let mut cur_b = t0.cross(cur_n).norm();
+    norms.push(cur_n);
+    bins.push(cur_b);
+    let mut i = 1;
+    while i < n {
+        let axv = tang[i - 1].cross(tang[i]);
+        let sa = axv.len();
+        if sa > rl(1e-9) {
+            let k = axv.norm();
+            let dot = clamp(tang[i - 1].dot(tang[i]), rl(-1.0), rl(1.0));
+            let ang = sa.atan2(dot);
+            let sn = ang.sin();
+            let cs = ang.cos();
+            let kd = k.dot(cur_n);
+            cur_n = cur_n.mul(cs).add(k.cross(cur_n).mul(sn)).add(k.mul(kd * (rl(1.0) - cs))).norm();
+            cur_b = tang[i].cross(cur_n).norm();
+        }
+        norms.push(cur_n);
+        bins.push(cur_b);
+        i += 1;
+    }
+    let (lo, hi) = out.bbox();
+    let c = lo.add(hi).mul(rl(0.5));
+    let min_t = lo.axis(ax);
+    let span_t = fmax(hi.sub(lo).axis(ax), rl(1e-6));
+    for v in out.verts.iter_mut() {
+        let p = *v;
+        let (u, lx, ly) = if ax == 0 {
+            ((p.x - min_t) / span_t, p.y - c.y, p.z - c.z)
+        } else if ax == 1 {
+            ((p.y - min_t) / span_t, p.x - c.x, p.z - c.z)
+        } else {
+            ((p.z - min_t) / span_t, p.x - c.x, p.y - c.y)
+        };
+        let target = clamp(u, rl(0.0), rl(1.0)) * total;
+        let mut idx = 0;
+        while idx + 2 < n && *cum.at(idx + 1) < target {
+            idx += 1;
+        }
+        let seg = fmax((*cum.at(idx + 1)) - (*cum.at(idx)), rl(1e-9));
+        let frac = clamp((target - (*cum.at(idx))) / seg, rl(0.0), rl(1.0));
+        let pp = path[idx].lerp(path[idx + 1], frac);
+        let nn = norms[idx].lerp(norms[idx + 1], frac).norm();
+        let nb = bins[idx].lerp(bins[idx + 1], frac).norm();
+        *v = pp.add(nn.mul(lx)).add(nb.mul(ly));
+    }
+    deform_outward(&mut out);
+    Ok(out)
+}
+
+/// Trilinear free-form lattice deform: 8 corners in (x, y, z) bit order.
+pub fn deform_lattice(m: &Mesh, corners: &Vec<V3>) -> Result<Mesh, String> {
+    if m.faces.is_empty() {
+        return Err(st("deform: empty mesh"));
+    }
+    if corners.len() != 8 {
+        return Err(st("deform: lattice requires exactly 8 corner points"));
+    }
+    let mut out = subdivide_for_deform(m, 2, 6);
+    let (lo, hi) = out.bbox();
+    let sz = hi.sub(lo);
+    let sx = fmax(sz.x, rl(1e-6));
+    let sy = fmax(sz.y, rl(1e-6));
+    let sz_l = fmax(sz.z, rl(1e-6));
+    for v in out.verts.iter_mut() {
+        let p = *v;
+        let u = clamp((p.x - lo.x) / sx, rl(0.0), rl(1.0));
+        let w = clamp((p.y - lo.y) / sy, rl(0.0), rl(1.0));
+        let t = clamp((p.z - lo.z) / sz_l, rl(0.0), rl(1.0));
+        let c00 = corners[0].mul(rl(1.0) - u).add(corners[1].mul(u));
+        let c10 = corners[2].mul(rl(1.0) - u).add(corners[3].mul(u));
+        let c01 = corners[4].mul(rl(1.0) - u).add(corners[5].mul(u));
+        let c11 = corners[6].mul(rl(1.0) - u).add(corners[7].mul(u));
+        let c0 = c00.mul(rl(1.0) - w).add(c10.mul(w));
+        let c1 = c01.mul(rl(1.0) - w).add(c11.mul(w));
+        *v = c0.mul(rl(1.0) - t).add(c1.mul(t));
+    }
+    deform_outward(&mut out);
+    Ok(out)
+}
+
 // ------------------------------------------------------------- diagnostics
 
 /// Spatial hash of points.

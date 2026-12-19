@@ -1,0 +1,3 @@
+# handmade case: deform_invalid_axis; deform rejects an unknown axis
+# check: error eval
+p = box(1, 1, 1) | deform("twist", axis="w")

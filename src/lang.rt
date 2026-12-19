@@ -2063,6 +2063,7 @@ impl Interp {
             "mat" | "material" => 15,
             "color" => 16,
             "shader" => 17,
+            "deform" => 18,
             _ => return Ok(None),
         };
         let mut m = a.mesh(0, "part")?;
@@ -2196,6 +2197,29 @@ impl Interp {
                     m.mat.bump = *s;
                 }
                 m
+            }
+            18 => {
+                let mode = a.word(1, "mode", "");
+                if mode.is_empty() {
+                    return Err(st("deform: missing mode (bend|twist|taper|curve|lattice)"));
+                }
+                let ml = mode.to_ascii_lowercase();
+                if ml == "curve" {
+                    let path = match a.get(2, "path").and_then(to_pts3) { Some(x) => x, None => return Err(st("deform('curve') path must be [(x, y, z), ...]")) };
+                    let axw = a.word(3, "axis", "z");
+                    let ax = match deform_axis(&axw) { Some(x) => x, None => return Err(cat!("deform: invalid axis '", axw, "' (use x, y, z)")) };
+                    deform_curve(&m, &path, ax)?
+                } else if ml == "lattice" {
+                    let corners = match a.get(2, "corners").and_then(to_pts3) { Some(x) => x, None => return Err(st("deform('lattice') corners must be 8 (x, y, z) points")) };
+                    deform_lattice(&m, &corners)?
+                } else {
+                    let axw = a.word(2, "axis", "z");
+                    let ax = match deform_axis(&axw) { Some(x) => x, None => return Err(cat!("deform: invalid axis '", axw, "' (use x, y, z)")) };
+                    let angle = if ml == "taper" { rl(0.0) } else { a.num(3, "angle", rl(45.0))? };
+                    let factor = if ml == "taper" { a.num(3, "factor", rl(0.5))? } else { rl(0.5) };
+                    let subdivs = count_of(a, 99, "subdivs", rl(0.0), 0.0, 24.0)?;
+                    deform_simple(&m, &ml, ax, angle, factor, subdivs)?
+                }
             }
             _ => m,
         }))
@@ -3036,6 +3060,15 @@ fn orient_axis(m: &mut Mesh, ax: usize) {
     }
 }
 
+fn deform_axis(s: &str) -> Option<usize> {
+    match s {
+        "x" | "X" => Some(0),
+        "y" | "Y" => Some(1),
+        "z" | "Z" => Some(2),
+        _ => None,
+    }
+}
+
 /// Applies the shared placement keywords of primitives: rot=, z0=, at=.
 fn place(mut m: Mesh, a: &Args) -> Result<Mesh, String> {
     if let Some(r) = a.kw("rot") {
@@ -3082,6 +3115,7 @@ Ops: add(b,at=) cut(b,at=) intersect(b)  (also a+b, a-b, a*b)  mirror(x|y|z) arr
  smooth(angle=35) flat() units("mm") del("name") section(part,z) clearance(a,b) volume(p) bbox(p) print(...)
 Sculta-Pipe aliases: cube=box cylinder=cyl uvsphere=sphere tube_cyl=pipe lathe=revolve prism=extrude2d ngon=polygon
  translate=move rotate=rot chamfer=bevel hollow=solidify subdivide=subsurf union=add subtract=cut difference=cut material=mat lamp=light sky=world settings=render
+ deform("bend"|"twist"|"taper",axis=x|y|z,angle=45,factor=0.5,subdivs=0) deform("curve",path=[(x,y,z),...],axis=z) deform("lattice",corners=[8 points])
 Materials (Principled BSDF): mat(name, color=(r,g,b[,a]), metallic=, roughness=, transmission=, ior=, depth=, clearcoat=, sheen=,
  emissive=(r,g,b), emission=strength, shader=checker|noise|marble|wood|gradient|brick|voronoi|wave|stripes|alpine|windows|ripple (water streaks; bump=8), color2=, scale=, bump=, lit=, round=m, wear=, dirt=)
  texture="wood.hdr", tscale=m, rough_tex=, bump_tex=: photo maps (Radiance .hdr; tools/totex.py converts photos) boxed onto any mesh in world space, tiles tscale metres wide; color= tints, bump= is the height map's strength (it may be the texture= file)
