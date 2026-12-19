@@ -90,6 +90,30 @@ class CheckGlbTest(unittest.TestCase):
         errs, _ = self.check_bytes(glb(doc, POS))
         self.assertEqual(errs, [])
 
+    def test_sparse_accessor_is_rejected_not_skipped(self):
+        doc = json.loads(json.dumps(MINIMAL))
+        doc['accessors'][0].pop('bufferView')
+        doc['accessors'][0]['sparse'] = {
+            'count': 1,
+            'indices': {'bufferView': 0, 'componentType': 5123},
+            'values': {'bufferView': 0},
+        }
+        errs, _ = self.check_bytes(glb(doc, POS))
+        self.assertTrue(any('sparse' in e for e in errs))
+
+    def test_bin_chunk_without_buffer_is_rejected(self):
+        doc = {'asset': {'version': '2.0'}}
+        errs, _ = self.check_bytes(glb(doc, b'\0\0\0\0'))
+        self.assertTrue(any('BIN chunk present' in e for e in errs))
+        errs, _ = self.check_bytes(glb(doc))
+        self.assertEqual(errs, [])
+
+    def test_explicit_null_collection_is_rejected(self):
+        doc = json.loads(json.dumps(MINIMAL))
+        doc['meshes'] = None
+        errs, _ = self.check_bytes(glb(doc, POS))
+        self.assertTrue(any('meshes must be an array' in e for e in errs))
+
 
 if __name__ == '__main__':
     unittest.main()

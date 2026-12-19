@@ -43,7 +43,8 @@ def check(path):
     off = 20 + jlen
     blen, btype = 0, 0
     bin_ = b''
-    if off + 8 <= len(data):
+    has_bin = off + 8 <= len(data)
+    if has_bin:
         blen, btype = struct.unpack_from('<II', data, off)
         if btype != 0x004E4942 or blen % 4:
             errs.append('BIN chunk type/alignment')
@@ -52,9 +53,9 @@ def check(path):
         bin_ = data[off + 8: off + 8 + blen]
 
     def array(key):
-        v = g.get(key)
-        if v is None:
+        if key not in g:
             return []
+        v = g[key]
         if not isinstance(v, list):
             errs.append('%s must be an array' % key)
             return []
@@ -64,12 +65,14 @@ def check(path):
     if not isinstance(asset, dict) or asset.get('version') != '2.0':
         errs.append('asset.version must be "2.0"')
     bufs = array('buffers')
+    if has_bin and not bufs:
+        errs.append('BIN chunk present but no buffer 0 declared')
     if len(bufs) > 1:
         errs.append('expected at most 1 buffer, found %d' % len(bufs))
     elif bufs and (not isinstance(bufs[0], dict) or bufs[0].get('byteLength', 0) > blen):
         errs.append('buffer 0 byteLength %s > BIN chunk %d' % (bufs[0].get('byteLength') if isinstance(bufs[0], dict) else None, blen))
     buf_len = bufs[0].get('byteLength', 0) if bufs and isinstance(bufs[0], dict) else 0
-    used = set(g.get('extensionsUsed') or [])
+    used = set(array('extensionsUsed'))
     for e in used - KNOWN_EXT:
         notes.append('unknown extension ' + e)
 
@@ -104,7 +107,8 @@ def check(path):
             continue
         bv = a.get('bufferView')
         if bv is None:
-            values.append(None)   # sparse accessor; data is not in a bufferView
+            errs.append('accessor %d: %s accessors are not supported' % (i, 'sparse' if 'sparse' in a else 'zero-initialized'))
+            values.append(None)
             continue
         if not isinstance(bv, int) or not 0 <= bv < len(views):
             errs.append('accessor %d bufferView index out of range' % i)
