@@ -2209,13 +2209,13 @@ impl Interp {
                 let ml = mode.to_ascii_lowercase();
                 if ml == "curve" {
                     let path = match a.get(2, "path").and_then(to_pts3) { Some(x) => x, None => return Err(st("deform('curve') path must be [(x, y, z), ...]")) };
-                    let ax = deform_axis_arg(&a, 3)?;
+                    let ax = a.axis(3, 2)?;
                     deform_curve(&m, &path, ax)?
                 } else if ml == "lattice" {
                     let corners = match a.get(2, "corners").and_then(to_pts3) { Some(x) => x, None => return Err(st("deform('lattice') corners must be 8 (x, y, z) points")) };
                     deform_lattice(&m, &corners)?
                 } else {
-                    let ax = deform_axis_arg(&a, 2)?;
+                    let ax = a.axis(2, 2)?;
                     let angle = if ml == "taper" { rl(0.0) } else { a.num(3, "angle", rl(45.0))? };
                     let factor = if ml == "taper" { a.num(3, "factor", rl(0.5))? } else { rl(0.5) };
                     let subdivs = count_of(a, 99, "subdivs", rl(0.0), 0.0, 24.0)?;
@@ -3058,33 +3058,6 @@ fn orient_axis(m: &mut Mesh, ax: usize) {
         m.transform(&Mat::rot_y(PI * 0.5));
     } else if ax == 1 {
         m.transform(&Mat::rot_x(-PI * 0.5));
-    }
-}
-
-#[inline(never)]
-fn deform_axis(s: &str) -> Option<usize> {
-    match s {
-        "x" | "X" => Some(0),
-        "y" | "Y" => Some(1),
-        "z" | "Z" => Some(2),
-        _ => None,
-    }
-}
-
-#[inline(never)]
-fn deform_axis_arg(a: &Args, i: usize) -> Result<usize, String> {
-    let raw = match a.get(i, "axis") {
-        None => return Ok(2),
-        Some(v) => v,
-    };
-    let name = match raw {
-        Value::Str(s) => st(s),
-        Value::Sym(s) => st(s),
-        _ => return Err(st("deform: axis must be a bare word x, y or z")),
-    };
-    match deform_axis(&name) {
-        Some(ax) => Ok(ax),
-        None => Err(cat!("deform: invalid axis '", name, "' (use x, y, z)")),
     }
 }
 
