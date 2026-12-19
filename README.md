@@ -238,14 +238,9 @@ Prerequisites are in [bench/README.md](bench/README.md).
   ([#34](https://github.com/bndrwe/bob/issues/34)), so the installer uses QEMU; if you set up
   Docker yourself, turn off "Use Rosetta" in Docker Desktop. The Windows installer has not yet been
   tried on a real PC.
-<<<<<<< HEAD
-- **Not all of Sculta:** no `deform`, `inst`, `text3d`, `gear`, `thread` or `nurbs` yet. On
+- **Not all of Sculta:** no `inst`, `text3d`, `gear`, `thread` or `nurbs` yet. On
   Sculta's own scripts, docs and tests, 596 of 719 give the same result in Bob (`bench/compat.py`).
   Unknown options are errors, so a Sculta script using an option Bob lacks stops with a message.
-=======
-- **Not all of Sculta:** no `inst` or `text3d` yet, unknown
-  options are not yet rejected, and bevels on outlines with many points are slow.
->>>>>>> 66f2d26 (Add deform operator (bend, twist, taper, curve, lattice) (#31))
 - **Denoising:** Bob's denoiser is simple; for final frames Blender's OIDN denoiser is likely
   better.
 
