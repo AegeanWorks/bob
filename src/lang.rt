@@ -1382,6 +1382,17 @@ fn placements(v: &Value) -> Option<Vec<V3>> {
 }
 
 #[inline(never)]
+fn inst_repeat(v: V3, n: usize) -> Vec<V3> {
+    let mut out = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        out.push(v);
+        i += 1;
+    }
+    out
+}
+
+#[inline(never)]
 fn inst_scale(v: &Value) -> Option<V3> {
     match v {
         Value::Num(n) => {
@@ -1440,35 +1451,14 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
     };
     let rdef = vf(0.0, 0.0, 0.0);
     let rots: Vec<V3> = match rv {
-        None => {
-            let mut out = Vec::new();
-            let mut i = 0;
-            while i < n {
-                out.push(rdef);
-                i += 1;
-            }
-            out
-        }
+        None => inst_repeat(rdef, n),
         Some(v) => {
             if let Some(one) = to_v3(v) {
-                let mut out = Vec::new();
-                let mut i = 0;
-                while i < n {
-                    out.push(one);
-                    i += 1;
-                }
-                out
+                inst_repeat(one, n)
             } else {
                 let list = match to_pts3(v) { Some(x) => x, None => return Err(st("inst: rot must be (rx,ry,rz) or a list of them")) };
                 if list.len() == 1 {
-                    let one = list[0];
-                    let mut out = Vec::new();
-                    let mut i = 0;
-                    while i < n {
-                        out.push(one);
-                        i += 1;
-                    }
-                    out
+                    inst_repeat(list[0], n)
                 } else if list.len() == n {
                     list
                 } else {
@@ -1479,27 +1469,13 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
     };
     let sdef = vf(1.0, 1.0, 1.0);
     let scales: Vec<V3> = match a.get(3, "scale") {
-        None => {
-            let mut out = Vec::new();
-            let mut i = 0;
-            while i < n {
-                out.push(sdef);
-                i += 1;
-            }
-            out
-        }
+        None => inst_repeat(sdef, n),
         Some(v) => {
             if let Some(one) = inst_scale(v) {
                 if n == 3 && (one.x != one.y || one.y != one.z) {
                     return Err(st("inst: three scale numbers for 3 instances is ambiguous. Use [(s, s, s), ...] for one scale per instance or [(sx, sy, sz)] for one shared scale"));
                 }
-                let mut out = Vec::new();
-                let mut i = 0;
-                while i < n {
-                    out.push(one);
-                    i += 1;
-                }
-                out
+                inst_repeat(one, n)
             } else {
                 match v {
                     Value::List(items) => {
@@ -1511,14 +1487,7 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
                             }
                         }
                         if list.len() == 1 {
-                            let one = list[0];
-                            let mut out = Vec::new();
-                            let mut i = 0;
-                            while i < n {
-                                out.push(one);
-                                i += 1;
-                            }
-                            out
+                            inst_repeat(list[0], n)
                         } else if list.len() == n {
                             list
                         } else {
@@ -2195,50 +2164,53 @@ impl Interp {
                 r.ground_mat = gm;
                 Ok(Value::None)
             }
-            "inst" | "instance" => {
-                let pv = match a.kw("part") {
-                    Some(v) => Some(v),
-                    None => match a.kw("mesh") {
-                        Some(v) => Some(v),
-                        None => match a.kw("proto") {
-                            Some(v) => Some(v),
-                            None => a.get(0, "part"),
-                        },
-                    },
-                };
-                let proto = match pv.and_then(to_mesh) {
-                    Some(m) => m,
-                    None => return Err(st("inst: missing prototype mesh")),
-                };
-                let xf = inst_xforms(&a)?;
-                let _ = a.kw("group");
-                let _ = a.kw("parent");
-                let base = a.word(99, "name", "inst");
-                let mut i = 0;
-                while i < xf.len() {
-                    let nm = cat!(base, "_", i);
-                    let mut exists = false;
-                    for (pn, m) in &self.scene.parts {
-                        let _ = m;
-                        if *pn == nm {
-                            exists = true;
-                        }
-                    }
-                    if exists {
-                        return Err(cat!("inst: part name '", nm, "' already exists"));
-                    }
-                    let (pos, rot, sc) = xf[i];
-                    let mut copy = proto.clone();
-                    copy.transform(&Mat::scale(sc));
-                    copy.transform(&Mat::euler_deg(rot));
-                    copy.transform(&Mat::translate(pos));
-                    self.scene.parts.push((nm, copy));
-                    i += 1;
-                }
-                Ok(Value::Num(rl(xf.len().f64())))
-            }
+            "inst" | "instance" => self.inst_cmd(&a),
             _ => Err(cat!("unknown function '", name, "' (see `bob spec`)")),
         }
+    }
+
+    #[inline(never)]
+    fn inst_cmd(&mut self, a: &Args) -> Result<Value, String> {
+        let pv = match a.kw("part") {
+            Some(v) => Some(v),
+            None => match a.kw("mesh") {
+                Some(v) => Some(v),
+                None => match a.kw("proto") {
+                    Some(v) => Some(v),
+                    None => a.get(0, "part"),
+                },
+            },
+        };
+        let proto = match pv.and_then(to_mesh) {
+            Some(m) => m,
+            None => return Err(st("inst: missing prototype mesh")),
+        };
+        let xf = inst_xforms(a)?;
+        let _ = a.kw("group");
+        let _ = a.kw("parent");
+        let base = a.word(99, "name", "inst");
+        let mut i = 0;
+        while i < xf.len() {
+            let nm = cat!(base, "_", i);
+            let mut exists = false;
+            for (pn, m) in &self.scene.parts {
+                let _ = m;
+                if *pn == nm {
+                    exists = true;
+                }
+            }
+            if exists {
+                return Err(cat!("inst: part name '", nm, "' already exists"));
+            }
+            let (pos, rot, sc) = xf[i];
+            let mut copy = proto.clone();
+            copy.transform(&Mat::scale(sc));
+            copy.transform(&Mat::euler_deg(rot));
+            copy.transform(&Mat::translate(pos));
+            self.scene.parts.push((nm, copy));
+            i += 1;
+        }
+        Ok(Value::Num(rl(xf.len().f64())))
     }
 
     /// The operations that take a part first and give back a changed part.
