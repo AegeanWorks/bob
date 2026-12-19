@@ -1459,7 +1459,7 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
             } else if list.len() == n {
                 list
             } else {
-                return Err(cat!("inst: rot list length (", list.len(), ") must match at length (", n, ')'));
+                return Err(st("inst: rot list must have one entry or one per at point"));
             }
         }
     };
@@ -1487,7 +1487,7 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
                         } else if list.len() == n {
                             list
                         } else {
-                            return Err(cat!("inst: scale list length (", list.len(), ") must match at length (", n, ')'));
+                            return Err(st("inst: scale list must have one entry or one per at point"));
                         }
                     }
                     _ => return Err(st("inst: invalid scale value")),
