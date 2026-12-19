@@ -1381,6 +1381,7 @@ fn placements(v: &Value) -> Option<Vec<V3>> {
     to_pts3(v)
 }
 
+#[inline(never)]
 fn inst_scale(v: &Value) -> Option<V3> {
     match v {
         Value::Num(n) => {
@@ -1409,6 +1410,7 @@ fn inst_scale(v: &Value) -> Option<V3> {
     }
 }
 
+#[inline(never)]
 fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
     let atv = match a.kw("at") {
         Some(v) => Some(v),
@@ -2225,16 +2227,12 @@ impl Interp {
                     if exists {
                         return Err(cat!("inst: part name '", nm, "' already exists"));
                     }
-                    i += 1;
-                }
-                let mut i = 0;
-                while i < xf.len() {
                     let (pos, rot, sc) = xf[i];
                     let mut copy = proto.clone();
                     copy.transform(&Mat::scale(sc));
                     copy.transform(&Mat::euler_deg(rot));
                     copy.transform(&Mat::translate(pos));
-                    self.scene.parts.push((cat!(base, "_", i), copy));
+                    self.scene.parts.push((nm, copy));
                     i += 1;
                 }
                 Ok(Value::Num(rl(xf.len().f64())))
