@@ -1400,42 +1400,33 @@ pub fn deform_simple(m: &Mesh, mode: &str, ax: usize, angle: Real, factor: Real,
     let c = dv_mul(dv_add(lo, hi), rl(0.5));
     let (axis, b1, b2) = deform_axes(ax);
     let span_t = fmax(dv_dot(dv_sub(hi, lo), axis), rl(1e-6));
-    if mode == "twist" {
-        let total = angle * PI / rl(180.0);
-        for v in out.verts.iter_mut() {
-            let rel = dv_sub((*v), c);
-            let u = dv_dot(rel, axis) / span_t;
-            let th = u * total;
+    if mode != "twist" && mode != "taper" && mode != "bend" {
+        return Err(cat!("deform: unknown mode '", mode, "' (expected bend|twist|taper|curve|lattice)"));
+    }
+    let total = angle * PI / rl(180.0);
+    let radius = span_t / total;
+    let k = clamp(factor, rl(-0.95), rl(4.0));
+    let (other, radial) = if ax == 0 { (b1, b2) } else if ax == 1 { (b1, b2.neg()) } else { (b2, b1) };
+    for v in out.verts.iter_mut() {
+        let rel = dv_sub((*v), c);
+        if mode == "twist" {
+            let th = dv_dot(rel, axis) / span_t * total;
             let cs = th.cos();
             let sn = th.sin();
             let ru = dv_dot(rel, b1);
             let rv = dv_dot(rel, b2);
             let along = dv_dot(rel, axis);
             *v = dv_add(dv_add(dv_add(c, dv_mul(axis, along)), dv_mul(b1, ru * cs - rv * sn)), dv_mul(b2, ru * sn + rv * cs));
-        }
-    } else if mode == "taper" {
-        let k = clamp(factor, rl(-0.95), rl(4.0));
-        for v in out.verts.iter_mut() {
-            let rel = dv_sub((*v), c);
+        } else if mode == "taper" {
             let along = dv_dot(rel, axis);
             let sc = fmax(rl(1.0) + k * (along / span_t + rl(0.5)), rl(0.05));
             let perp = dv_sub(rel, dv_mul(axis, along));
             *v = dv_add(dv_add(c, dv_mul(axis, along)), dv_mul(perp, sc));
+        } else if total.abs() > rl(1e-5) {
+            let th = dv_dot(rel, axis) / radius;
+            let r = radius - dv_dot(rel, radial);
+            *v = dv_add(dv_add(dv_add(c, dv_mul(axis, r * th.sin())), dv_mul(radial, radius - r * th.cos())), dv_mul(other, dv_dot(rel, other)));
         }
-    } else if mode == "bend" {
-        let total = angle * PI / rl(180.0);
-        if total.abs() > rl(1e-5) {
-            let radius = span_t / total;
-            let (other, radial) = if ax == 0 { (b1, b2) } else if ax == 1 { (b1, b2.neg()) } else { (b2, b1) };
-            for v in out.verts.iter_mut() {
-                let rel = dv_sub((*v), c);
-                let th = dv_dot(rel, axis) / radius;
-                let r = radius - dv_dot(rel, radial);
-                *v = dv_add(dv_add(dv_add(c, dv_mul(axis, r * th.sin())), dv_mul(radial, radius - r * th.cos())), dv_mul(other, dv_dot(rel, other)));
-            }
-        }
-    } else {
-        return Err(cat!("deform: unknown mode '", mode, "' (expected bend|twist|taper|curve|lattice)"));
     }
     deform_outward(&mut out);
     Ok(out)
