@@ -3058,6 +3058,7 @@ fn orient_axis(m: &mut Mesh, ax: usize) {
     }
 }
 
+#[inline(never)]
 fn deform_axis(s: &str) -> Option<usize> {
     match s {
         "x" | "X" => Some(0),
@@ -3067,6 +3068,7 @@ fn deform_axis(s: &str) -> Option<usize> {
     }
 }
 
+#[inline(never)]
 fn deform_axis_arg(a: &Args, i: usize) -> Result<usize, String> {
     let raw = match a.get(i, "axis") {
         None => return Ok(2),
