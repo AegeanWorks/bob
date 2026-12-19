@@ -1476,8 +1476,8 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
-        out.push((positions[i], rots[i], scales[i]));
-        i += 1;
+        out.push((*positions.at(i), *rots.at(i), *scales.at(i)));
+        i = i.plus(1);
     }
     Ok(out)
 }
