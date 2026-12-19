@@ -1274,7 +1274,7 @@ fn edge_mid(keys: &mut Vec<u64>, vals: &mut Vec<u32>, mask: usize, a: u32, b: u3
     loop {
         let k = *keys.at(i);
         if k == u64::MAX {
-            let p = (*verts.at(lo as usize)).add(*verts.at(hi as usize)).mul(rl(0.5));
+            let p = (*verts.at(lo as usize)).lerp(*verts.at(hi as usize), rl(0.5));
             verts.push(p);
             let id = (verts.len() - 1).u32();
             *keys.at_mut(i) = key;
@@ -1476,18 +1476,8 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
         } else {
             path[i + 1].sub(path[i - 1]).norm()
         };
-        let axv = prev_t.cross(next_t);
-        let sa = axv.len();
-        if sa > rl(1e-9) {
-            let k = axv.norm();
-            let dot = clamp(prev_t.dot(next_t), rl(-1.0), rl(1.0));
-            let ang = sa.atan2(dot);
-            let sn = ang.sin();
-            let cs = ang.cos();
-            let kd = k.dot(cur_n);
-            cur_n = cur_n.mul(cs).add(k.cross(cur_n).mul(sn)).add(k.mul(kd * (rl(1.0) - cs))).norm();
-            cur_b = next_t.cross(cur_n).norm();
-        }
+        cur_n = turn(cur_n, prev_t, next_t);
+        cur_b = next_t.cross(cur_n).norm();
         prev_t = next_t;
         norms.push(cur_n);
         bins.push(cur_b);
