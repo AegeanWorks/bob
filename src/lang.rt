@@ -2188,14 +2188,7 @@ impl Interp {
         let mut i = 0;
         while i < xf.len() {
             let nm = cat!(base, "_", i);
-            let mut exists = false;
-            for (pn, m) in &self.scene.parts {
-                let _ = m;
-                if *pn == nm {
-                    exists = true;
-                }
-            }
-            if exists {
+            if self.scene.part(&nm).is_some() {
                 return Err(st("inst: generated part name already exists"));
             }
             let (pos, rot, sc) = xf[i];
@@ -2203,7 +2196,7 @@ impl Interp {
             copy.transform(&Mat::scale(sc));
             copy.transform(&Mat::euler_deg(rot));
             copy.transform(&Mat::translate(pos));
-            self.scene.parts.push((nm, copy));
+            self.scene.set_part(&nm, copy);
             i += 1;
         }
         Ok(Value::Num(rl(xf.len().f64())))
