@@ -1,0 +1,3 @@
+# handmade case: text3d_bad_char; the built-in 5x7 font rejects unsupported characters
+# check: error eval
+p = text3d("A@B")

@@ -1177,6 +1177,23 @@ fn missing(fname: &str, name: &str) -> String {
     cat!(fname, ": missing argument '", name, '\'')
 }
 
+/// First matching keyword alias as a number, or the positional/default value.
+fn any_num(a: &Args, i: usize, names: &[&str], dflt: Real) -> Result<Real, String> {
+    let mut j = 0;
+    while j < names.len() {
+        if let Some(v) = a.kw(names[j]) {
+            return match v {
+                Value::Num(n) => Ok(*n),
+                Value::Sym(s) if is_true(s) => Ok(rl(1.0)),
+                Value::Sym(s) if is_false(s) => Ok(rl(0.0)),
+                other => Err(not_number(&a.fname, names[j], other)),
+            };
+        }
+        j += 1;
+    }
+    a.num(i, names[0], dflt)
+}
+
 #[inline(never)]
 fn bad_at(fname: &str) -> String {
     cat!(fname, ": at= must be (x,y,z) or a list of them")
@@ -3002,6 +3019,16 @@ fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
             let sy = a.num(1, "sy", sx)?;
             make_box(sx, sy, a.num(99, "t", rl(0.001))?)
         }
+        "text3d" | "text" => {
+            let text = match a.get(0, "text") {
+                Some(Value::Str(s)) => st(s),
+                Some(Value::Sym(s)) => st(s),
+                _ => return Err(st("text3d: missing text string")),
+            };
+            let h = any_num(a, 1, &["height", "size", "h"], rl(0.5))?;
+            let d = any_num(a, 2, &["depth", "d", "t"], rl(0.1))?;
+            make_text3d(&text, h, d)?
+        }
         _ => return Ok(None),
     };
     Ok(Some(m))
@@ -3075,6 +3102,7 @@ Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz) degrees):
  loft([(z,[(x,y),...]),...],segs=24,t=0,align=true): Sculta's loft, sections sorted by z; fewer points gain some on their longest edges; t>0 is an open wall
  loft([[(x,y,z),...],...],closed=false): skins 3D sections of the same point count in order (a one-point section is a tip)
  sheet([[(x,y,z),...],...],t=0.02,wrap_u=false): grid of points thickened t across (cloth, leaf, canopy); wrap_u joins each row's ends
+ text3d("TEXT",height=0.5,depth=0.1)   (font: A-Z 0-9 space - . _ :)
  terrain(sx,sy,height,res=128,seed=0,octaves=6,ridged=false,falloff=0..0.5,scale=feature size,flat=(x,y,r) lake basin): solid heightfield, flat ground at z=0
 Ops: add(b,at=) cut(b,at=) intersect(b)  (also a+b, a-b, a*b)  mirror(x|y|z) array(n,step) radial(n,r=,axis=)
  bevel(vertical|top_rim|bottom_rim|outer_rim|rim|convex|all, w, segs=1; on a prism vertical rounds inner corners too) fillet(same args, segs=4) shell(t,open_top=true) solidify(t) offset(t) subsurf(levels)
