@@ -1453,17 +1453,13 @@ fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
     let rots: Vec<V3> = match rv {
         None => inst_repeat(rdef, n),
         Some(v) => {
-            if let Some(one) = to_v3(v) {
-                inst_repeat(one, n)
+            let list = match placements(v) { Some(x) => x, None => return Err(st("inst: rot must be (rx,ry,rz) or a list of them")) };
+            if list.len() == 1 {
+                inst_repeat(list[0], n)
+            } else if list.len() == n {
+                list
             } else {
-                let list = match to_pts3(v) { Some(x) => x, None => return Err(st("inst: rot must be (rx,ry,rz) or a list of them")) };
-                if list.len() == 1 {
-                    inst_repeat(list[0], n)
-                } else if list.len() == n {
-                    list
-                } else {
-                    return Err(cat!("inst: rot list length (", list.len(), ") must match at length (", n, ')'));
-                }
+                return Err(cat!("inst: rot list length (", list.len(), ") must match at length (", n, ')'));
             }
         }
     };
@@ -2200,7 +2196,7 @@ impl Interp {
                 }
             }
             if exists {
-                return Err(cat!("inst: part name '", nm, "' already exists"));
+                return Err(st("inst: generated part name already exists"));
             }
             let (pos, rot, sc) = xf[i];
             let mut copy = proto.clone();
