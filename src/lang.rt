@@ -1,5 +1,7 @@
-// Bob-Pipe: a Sculta-Pipe compatible declarative language, plus scene
+// Bob-Pipe: a Sculta-Pipe-based declarative language, plus scene
 // commands for lights, cameras, world shading and rendering.
+
+use std::cell::Cell;
 
 use crate::conv::{Strict, ToF64, ToI64, ToU32, ToUsize};
 use crate::at::{Span, SpanMut, StrSpan, At, AtMut};
@@ -975,15 +977,25 @@ struct Args {
     pos: Vec<Value>,
     kw: Vec<(String, Value)>,
     fname: String,
+    used: Cell<u64>,
 }
 
 impl Args {
     #[inline(never)]
+    fn mark(&self, j: usize) {
+        if j < 64 {
+            self.used.set(self.used.get() | (1u64 << j.u32()));
+        }
+    }
+    #[inline(never)]
     fn get(&self, i: usize, name: &str) -> Option<&Value> {
-        for (k, v) in &self.kw {
-            if is(k, name) {
-                return Some(v);
+        let mut j = 0;
+        while j < self.kw.len() {
+            if is((*self.kw.at(j)).0.as_str(), name) {
+                self.mark(j);
+                return Some(&(*self.kw.at(j)).1);
             }
+            j += 1;
         }
         if i < self.pos.len() {
             Some(&self.pos[i])
@@ -993,12 +1005,28 @@ impl Args {
     }
     #[inline(never)]
     fn kw(&self, name: &str) -> Option<&Value> {
-        for (k, v) in &self.kw {
-            if is(k, name) {
-                return Some(v);
+        let mut j = 0;
+        while j < self.kw.len() {
+            if is((*self.kw.at(j)).0.as_str(), name) {
+                self.mark(j);
+                return Some(&(*self.kw.at(j)).1);
             }
+            j += 1;
         }
         None
+    }
+    #[inline(never)]
+    fn reject_unknown(&self) -> Result<(), String> {
+        let used = self.used.get();
+        let mut i = 0;
+        while i < self.kw.len() {
+            if i >= 64 || (used & (1u64 << i.u32())) == 0 {
+                let k = &(*self.kw.at(i)).0;
+                return Err(cat!(self.fname, ": unknown option '", k, "'"));
+            }
+            i += 1;
+        }
+        Ok(())
     }
     #[inline(never)]
     fn num(&self, i: usize, name: &str, dflt: Real) -> Result<Real, String> {
@@ -1627,12 +1655,12 @@ impl Interp {
                 for (k, v) in kwargs {
                     kw.push((st(k), self.eval(v)?));
                 }
-                self.call(name, Args { pos, kw, fname: st(name) })
+                self.call(name, Args { pos, kw, fname: st(name), used: Cell::new(0u64) })
             }
         }
     }
 
-    fn call_user(&mut self, idx: usize, a: Args) -> Result<Value, String> {
+    fn call_user(&mut self, idx: usize, a: &Args) -> Result<Value, String> {
         if self.depth > 200 {
             return Err(st("recursion too deep"));
         }
@@ -1664,6 +1692,14 @@ impl Interp {
     }
 
     fn call(&mut self, name: &str, a: Args) -> Result<Value, String> {
+        let r = self.call_dispatch(name, &a);
+        if r.is_ok() {
+            a.reject_unknown()?;
+        }
+        r
+    }
+
+    fn call_dispatch(&mut self, name: &str, a: &Args) -> Result<Value, String> {
         let mut i = 0;
         while i < self.funcs.len() {
             if is(&self.funcs[i].name, name) {
@@ -1672,19 +1708,19 @@ impl Interp {
             i += 1;
         }
         // Math.
-        if let Some(v) = math_fn(name, &a)? {
+        if let Some(v) = math_fn(name, a)? {
             return Ok(v);
         }
         // Primitives.
-        if let Some(m) = primitive(name, &a)? {
-            return Ok(mesh_val(place(m, &a)?));
+        if let Some(m) = primitive(name, a)? {
+            return Ok(mesh_val(place(m, a)?));
         }
         // Operations on meshes (first argument).
         self.op(name, a)
     }
 
-    fn op(&mut self, name: &str, a: Args) -> Result<Value, String> {
-        if let Some(m) = self.part_op(name, &a)? {
+    fn op(&mut self, name: &str, a: &Args) -> Result<Value, String> {
+        if let Some(m) = self.part_op(name, a)? {
             return Ok(mesh_val(m));
         }
         match name {
@@ -1693,7 +1729,7 @@ impl Interp {
                     return Ok(mesh_val(a.mesh(0, "parts")?));
                 }
                 let base = a.mesh(0, "base")?;
-                let tool = self.tool(&a)?;
+                let tool = self.tool(a)?;
                 let r = boolean(&base, &tool, Op::Union);
                 // A one-piece tool that missed the part is a common slip: say which and where. A
                 // tool in several pieces (at= a list) is a scatter, left alone. A later add that
@@ -1709,12 +1745,12 @@ impl Interp {
             }
             "cut" | "subtract" | "difference" => {
                 let base = a.mesh(0, "base")?;
-                let tool = self.tool(&a)?;
+                let tool = self.tool(a)?;
                 Ok(mesh_val(boolean(&base, &tool, Op::Subtract)))
             }
             "intersect" => {
                 let base = a.mesh(0, "base")?;
-                let tool = self.tool(&a)?;
+                let tool = self.tool(a)?;
                 Ok(mesh_val(boolean(&base, &tool, Op::Intersect)))
             }
             "smooth" => {
@@ -1895,7 +1931,7 @@ impl Interp {
             }
             "ground" | "floor" => {
                 let mut gm = self.scene.render.ground_mat.clone();
-                apply_material(&mut gm, &a, 0, &mut self.scene.tex)?;
+                apply_material(&mut gm, a, 0, &mut self.scene.tex)?;
                 let r = &mut self.scene.render;
                 r.ground = true;
                 r.ground_mat = gm;
@@ -2037,7 +2073,7 @@ impl Interp {
                 ops::align(&m, 2, "min", hi.z)
             }
             15 => {
-                apply_material(&mut m.mat, &a, 1, &mut self.scene.tex)?;
+                apply_material(&mut m.mat, a, 1, &mut self.scene.tex)?;
                 m
             }
             16 => {
@@ -2696,8 +2732,8 @@ fn default_rings(segs: usize) -> Real {
 }
 
 #[inline(never)]
-fn segs_of(a: &Args, dflt: Real) -> Result<usize, String> {
-    count_of(a, 99, "segs", dflt, 3.0, 4096.0)
+fn segs_of(a: &Args, i: usize, dflt: Real) -> Result<usize, String> {
+    count_of(a, i, "segs", dflt, 3.0, 4096.0)
 }
 
 fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
@@ -2726,7 +2762,7 @@ fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
             let r0 = a.num(0, "r0", rl(0.5))?;
             let r1 = a.num(1, "r1", rl(0.0))?;
             let h = a.num(2, "h", rl(1.0))?;
-            let segs = segs_of(a, rl(32.0))?;
+            let segs = segs_of(a, 3, rl(32.0))?;
             let mut m = make_cone(r0, r1, h, segs);
             orient_axis(&mut m, &a.word(99, "axis", "z"));
             m
@@ -2735,8 +2771,8 @@ fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
             let r = a.num(0, "r", rl(0.5))?;
             // Sculta's ranges: at least 4 segments (3 makes a lopsided prism), and rings
             // default to half the segments but never fewer than 12.
-            let segs = count_of(a, 99, "segs", rl(32.0), 4.0, 4096.0)?;
-            let rings = count_of(a, 99, "rings", default_rings(segs), 3.0, 2048.0)?;
+            let segs = count_of(a, 1, "segs", rl(32.0), 4.0, 4096.0)?;
+            let rings = count_of(a, 2, "rings", default_rings(segs), 3.0, 2048.0)?;
             make_sphere(r, segs, rings)
         }
         "icosphere" => {
@@ -2747,8 +2783,8 @@ fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
         "torus" => {
             let big = a.num(0, "R", rl(1.0))?;
             let r = a.num(1, "r", rl(0.25))?;
-            let segs = segs_of(a, rl(32.0))?;
-            let rings = count_of(a, 99, "rings", default_rings(segs), 3.0, 2048.0)?;
+            let segs = segs_of(a, 2, rl(32.0))?;
+            let rings = count_of(a, 3, "rings", default_rings(segs), 3.0, 2048.0)?;
             let mut m = make_torus(big, r, segs, rings);
             orient_axis(&mut m, &a.word(99, "axis", "z"));
             m
@@ -2760,14 +2796,14 @@ fn primitive(name: &str, a: &Args) -> Result<Option<Mesh>, String> {
             if ri >= ro {
                 return Err(st("pipe: ri must be less than ro"));
             }
-            let segs = segs_of(a, rl(32.0))?;
+            let segs = segs_of(a, 3, rl(32.0))?;
             let mut m = make_pipe(ro, ri, h, segs);
             orient_axis(&mut m, &a.word(99, "axis", "z"));
             m
         }
         "revolve" | "lathe" => {
             let prof = match a.get(0, "profile").and_then(to_pts2) { Some(x) => x, None => return Err(st("revolve: profile must be [(r, z), ...]")) };
-            let segs = segs_of(a, rl(32.0))?;
+            let segs = segs_of(a, 1, rl(32.0))?;
             revolve(&prof, segs, rl(0.0))
         }
         "extrude2d" | "prism" => {

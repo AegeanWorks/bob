@@ -1,0 +1,3 @@
+# handmade case: unknown_option; a misspelled keyword option is rejected instead of ignored
+# check: error eval
+s = sphere(1, seg=8)

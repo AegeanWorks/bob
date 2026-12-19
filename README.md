@@ -235,8 +235,8 @@ Prerequisites are in [bench/README.md](bench/README.md).
   ([#34](https://github.com/bndrwe/bob/issues/34)), so the installer uses QEMU; if you set up
   Docker yourself, turn off "Use Rosetta" in Docker Desktop. The Windows installer has not yet been
   tried on a real PC.
-- **Not all of Sculta:** no `deform`, `inst` or `text3d` yet, unknown
-  options are not yet rejected, and bevels on outlines with many points are slow.
+- **Not all of Sculta:** no `deform`, `inst` or `text3d` yet, and bevels on outlines with many
+  points are slow.
 - **Denoising:** Bob's denoiser is simple; for final frames Blender's OIDN denoiser is likely
   better.
 
