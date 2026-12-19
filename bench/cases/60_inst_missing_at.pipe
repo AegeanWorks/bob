@@ -1,0 +1,4 @@
+# handmade case: inst_missing_at; inst requires at=(x,y,z) or at=[(x,y,z), ...]
+# check: error eval
+p = box(1, 1, 1)
+inst(p)

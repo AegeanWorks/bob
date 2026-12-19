@@ -1381,6 +1381,156 @@ fn placements(v: &Value) -> Option<Vec<V3>> {
     to_pts3(v)
 }
 
+fn inst_scale(v: &Value) -> Option<V3> {
+    match v {
+        Value::Num(n) => {
+            if n.is_finite() && *n > rl(1e-9) {
+                Some(V3::splat(*n))
+            } else {
+                None
+            }
+        }
+        _ => match to_v3(v) {
+            Some(p) => {
+                if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() && p.x > rl(1e-9) && p.y > rl(1e-9) && p.z > rl(1e-9) {
+                    Some(p)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        },
+    }
+}
+
+fn inst_xforms(a: &Args) -> Result<Vec<(V3, V3, V3)>, String> {
+    let atv = match a.kw("at") {
+        Some(v) => Some(v),
+        None => match a.kw("pos") {
+            Some(v) => Some(v),
+            None => a.get(1, "at"),
+        },
+    };
+    let atv = match atv {
+        Some(v) => v,
+        None => return Err(st("inst: missing at=(x,y,z) or at=[(x,y,z), ...]")),
+    };
+    let positions = match placements(atv) {
+        Some(x) => x,
+        None => return Err(st("inst: at must be (x,y,z) or a list of them")),
+    };
+    let n = positions.len();
+    if n == 0 {
+        return Err(st("inst: at list must not be empty"));
+    }
+    let rv = match a.kw("rot") {
+        Some(v) => Some(v),
+        None => match a.kw("rotate") {
+            Some(v) => Some(v),
+            None => a.get(2, "rot"),
+        },
+    };
+    let rdef = vf(0.0, 0.0, 0.0);
+    let rots: Vec<V3> = match rv {
+        None => {
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < n {
+                out.push(rdef);
+                i += 1;
+            }
+            out
+        }
+        Some(v) => {
+            if let Some(one) = to_v3(v) {
+                let mut out = Vec::new();
+                let mut i = 0;
+                while i < n {
+                    out.push(one);
+                    i += 1;
+                }
+                out
+            } else {
+                let list = match to_pts3(v) { Some(x) => x, None => return Err(st("inst: rot must be (rx,ry,rz) or a list of them")) };
+                if list.len() == 1 {
+                    let one = list[0];
+                    let mut out = Vec::new();
+                    let mut i = 0;
+                    while i < n {
+                        out.push(one);
+                        i += 1;
+                    }
+                    out
+                } else if list.len() == n {
+                    list
+                } else {
+                    return Err(cat!("inst: rot list length (", list.len(), ") must match at length (", n, ')'));
+                }
+            }
+        }
+    };
+    let sdef = vf(1.0, 1.0, 1.0);
+    let scales: Vec<V3> = match a.get(3, "scale") {
+        None => {
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < n {
+                out.push(sdef);
+                i += 1;
+            }
+            out
+        }
+        Some(v) => {
+            if let Some(one) = inst_scale(v) {
+                if n == 3 && (one.x != one.y || one.y != one.z) {
+                    return Err(st("inst: three scale numbers for 3 instances is ambiguous. Use [(s, s, s), ...] for one scale per instance or [(sx, sy, sz)] for one shared scale"));
+                }
+                let mut out = Vec::new();
+                let mut i = 0;
+                while i < n {
+                    out.push(one);
+                    i += 1;
+                }
+                out
+            } else {
+                match v {
+                    Value::List(items) => {
+                        let mut list = Vec::new();
+                        for it in items {
+                            match inst_scale(it) {
+                                Some(sc) => list.push(sc),
+                                None => return Err(st("inst: scale components must be positive")),
+                            }
+                        }
+                        if list.len() == 1 {
+                            let one = list[0];
+                            let mut out = Vec::new();
+                            let mut i = 0;
+                            while i < n {
+                                out.push(one);
+                                i += 1;
+                            }
+                            out
+                        } else if list.len() == n {
+                            list
+                        } else {
+                            return Err(cat!("inst: scale list length (", list.len(), ") must match at length (", n, ')'));
+                        }
+                    }
+                    _ => return Err(st("inst: invalid scale value")),
+                }
+            }
+        }
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push((positions[i], rots[i], scales[i]));
+        i += 1;
+    }
+    Ok(out)
+}
+
 #[inline(never)]
 fn truthy(v: &Value) -> bool {
     match v {
@@ -2036,6 +2186,37 @@ impl Interp {
                 r.ground = true;
                 r.ground_mat = gm;
                 Ok(Value::None)
+            }
+            "inst" | "instance" => {
+                let pv = match a.kw("part") {
+                    Some(v) => Some(v),
+                    None => match a.kw("mesh") {
+                        Some(v) => Some(v),
+                        None => match a.kw("proto") {
+                            Some(v) => Some(v),
+                            None => a.get(0, "part"),
+                        },
+                    },
+                };
+                let proto = match pv.and_then(to_mesh) {
+                    Some(m) => m,
+                    None => return Err(st("inst: missing prototype mesh")),
+                };
+                let xf = inst_xforms(&a)?;
+                let _ = a.kw("group");
+                let _ = a.kw("parent");
+                let base = a.word(99, "name", "inst");
+                let mut i = 0;
+                while i < xf.len() {
+                    let (pos, rot, sc) = xf[i];
+                    let mut copy = proto.clone();
+                    copy.transform(&Mat::scale(sc));
+                    copy.transform(&Mat::euler_deg(rot));
+                    copy.transform(&Mat::translate(pos));
+                    self.scene.parts.push((cat!(base, "_", i), copy));
+                    i += 1;
+                }
+                Ok(Value::Num(rl(xf.len().f64())))
             }
             _ => Err(cat!("unknown function '", name, "' (see `bob spec`)")),
         }
@@ -3082,6 +3263,7 @@ Ops: add(b,at=) cut(b,at=) intersect(b)  (also a+b, a-b, a*b)  mirror(x|y|z) arr
  smooth(angle=35) flat() units("mm") del("name") section(part,z) clearance(a,b) volume(p) bbox(p) print(...)
 Sculta-Pipe aliases: cube=box cylinder=cyl uvsphere=sphere tube_cyl=pipe lathe=revolve prism=extrude2d ngon=polygon
  translate=move rotate=rot chamfer=bevel hollow=solidify subdivide=subsurf union=add subtract=cut difference=cut material=mat lamp=light sky=world settings=render
+ inst(part,at=(x,y,z)|[(x,y,z),...],rot=,scale=,name=,group=)  (repeated scene copies; returns count)
 Materials (Principled BSDF): mat(name, color=(r,g,b[,a]), metallic=, roughness=, transmission=, ior=, depth=, clearcoat=, sheen=,
  emissive=(r,g,b), emission=strength, shader=checker|noise|marble|wood|gradient|brick|voronoi|wave|stripes|alpine|windows|ripple (water streaks; bump=8), color2=, scale=, bump=, lit=, round=m, wear=, dirt=)
  texture="wood.hdr", tscale=m, rough_tex=, bump_tex=: photo maps (Radiance .hdr; tools/totex.py converts photos) boxed onto any mesh in world space, tiles tscale metres wide; color= tints, bump= is the height map's strength (it may be the texture= file)
