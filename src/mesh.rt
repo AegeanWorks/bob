@@ -1525,7 +1525,11 @@ pub fn deform_curve(m: &Mesh, path: &Vec<V3>, ax: usize) -> Result<Mesh, String>
         let pp = path[idx].lerp(path[idx + 1], frac);
         let nn = norms[idx].lerp(norms[idx + 1], frac).norm();
         let nb = bins[idx].lerp(bins[idx + 1], frac).norm();
-        *v = pp.add(nn.mul(lx)).add(nb.mul(ly));
+        if ax == 1 {
+            *v = pp.add(nn.mul(lx)).add(nb.mul(-ly));
+        } else {
+            *v = pp.add(nn.mul(lx)).add(nb.mul(ly));
+        }
     }
     deform_outward(&mut out);
     Ok(out)
