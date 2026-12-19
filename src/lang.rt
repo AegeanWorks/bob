@@ -1181,17 +1181,17 @@ fn missing(fname: &str, name: &str) -> String {
 fn any_num(a: &Args, i: usize, names: &[&str], dflt: Real) -> Result<Real, String> {
     let mut j = 0;
     while j < names.len() {
-        if let Some(v) = a.kw(names[j]) {
+        if let Some(v) = a.kw(*names.at(j)) {
             return match v {
                 Value::Num(n) => Ok(*n),
                 Value::Sym(s) if is_true(s) => Ok(rl(1.0)),
                 Value::Sym(s) if is_false(s) => Ok(rl(0.0)),
-                other => Err(not_number(&a.fname, names[j], other)),
+                other => Err(not_number(&a.fname, *names.at(j), other)),
             };
         }
-        j += 1;
+        j = j.plus(1);
     }
-    a.num(i, names[0], dflt)
+    a.num(i, *names.at(0), dflt)
 }
 
 #[inline(never)]

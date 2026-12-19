@@ -1353,25 +1353,25 @@ pub fn make_text3d(text: &str, height: Real, depth: Real) -> Result<Mesh, String
             let bits = rows[ry];
             let mut col = 0;
             while col < 5 {
-                if (bits.rsh((4 - col).u32()) & 1) == 0 {
-                    col += 1;
+                if (bits.rsh((4usize.minus(col)).u32()) & 1) == 0 {
+                    col = col.plus(1);
                     continue;
                 }
                 let start = col;
-                while col < 5 && (bits.rsh((4 - col).u32()) & 1) != 0 {
-                    col += 1;
+                while col < 5 && (bits.rsh((4usize.minus(col)).u32()) & 1) != 0 {
+                    col = col.plus(1);
                 }
-                let run_w = (col - start).f64() * cell - gap;
+                let run_w = (col.minus(start)).f64() * cell - gap;
                 let bar_h = cell - gap;
-                let cx = gx + (start.f64() + rl(0.5) * (col - start).f64()) * cell;
-                let cy = y_off + ((6 - ry).f64() + rl(0.5)) * cell;
+                let cx = gx + (start.f64() + rl(0.5) * (col.minus(start)).f64()) * cell;
+                let cy = y_off + ((6usize.minus(ry)).f64() + rl(0.5)) * cell;
                 let mut bar = make_box(run_w, bar_h, depth);
                 bar.transform(&Mat::translate(v3(cx, cy, depth * rl(0.5))));
                 out.append(&bar);
             }
-            ry += 1;
+            ry = ry.plus(1);
         }
-        ci += 1;
+        ci = ci.plus(1);
     }
     if out.faces.is_empty() {
         return Err(st("text3d produced no visible glyphs"));
