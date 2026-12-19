@@ -1307,6 +1307,8 @@ fn loft_prim(a: &Args) -> Result<Mesh, String> {
 }
 
 /// sheet(rows, t=0.02, wrap_u=false): Sculta's thickened grid of points.
+/// `solid=true` treats rows as closed rings and skins them into one capped solid;
+/// single-point end rows become tips.
 #[inline(never)]
 fn sheet_prim(a: &Args) -> Result<Mesh, String> {
     let mut g = Vec::new();
@@ -1314,6 +1316,50 @@ fn sheet_prim(a: &Args) -> Result<Mesh, String> {
         for r in rows {
             g.push(to_pts3(r).unwrap_or(Vec::new()));
         }
+    }
+    if a.boolean(3, "solid", false) {
+        let rows = g.len();
+        let mut cols = 0;
+        let mut r = 0;
+        while r < rows {
+            let len = g.at(r).len();
+            if len > 1 {
+                cols = len;
+            }
+            r += 1;
+        }
+        if rows < 2 || cols < 3 {
+            return Err(st("sheet: solid=true needs 2 or more rows of closed rings with 3 or more points"));
+        }
+        let mut rings: Vec<Vec<V3>> = Vec::with_capacity(rows);
+        r = 0;
+        while r < rows {
+            let row = g.at(r);
+            if row.len() == 1 {
+                if r != 0 && r.plus(1) != rows {
+                    return Err(st("sheet: solid=true allows a single-point tip only at the first or last row"));
+                }
+                let p = *row.at(0);
+                let mut filled = Vec::with_capacity(cols);
+                let mut j = 0;
+                while j < cols {
+                    filled.push(p);
+                    j += 1;
+                }
+                rings.push(filled);
+            } else if row.len() != cols {
+                return Err(cat!("sheet: solid=true rings must all have the same point count (row ", r, " has ", row.len(), ", expected ", cols, ')'));
+            } else {
+                rings.push(row.clone());
+            }
+            r += 1;
+        }
+        let mut m = skin(&rings, false);
+        weld(&mut m, rl(1e-12));
+        if m.faces.is_empty() {
+            return Err(st("sheet: solid=true needs 2 or more rows of closed rings with 3 or more points"));
+        }
+        return Ok(m);
     }
     let t = a.num(1, "t", rl(0.02))?;
     let m = thicken(&g, t * rl(0.5), t * rl(0.5), a.boolean(2, "wrap_u", false));
@@ -3074,7 +3120,7 @@ Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz) degrees):
  sweep([(x,y),...],path,scale_end=1|scale=[s,...],twist=deg,closed=false): profile carried along a 3D path, framed as in Sculta (x along d x Z, y along d x x); scale and twist run over the points
  loft([(z,[(x,y),...]),...],segs=24,t=0,align=true): Sculta's loft, sections sorted by z; fewer points gain some on their longest edges; t>0 is an open wall
  loft([[(x,y,z),...],...],closed=false): skins 3D sections of the same point count in order (a one-point section is a tip)
- sheet([[(x,y,z),...],...],t=0.02,wrap_u=false): grid of points thickened t across (cloth, leaf, canopy); wrap_u joins each row's ends
+ sheet([[(x,y,z),...],...],t=0.02,wrap_u=false,solid=false): grid of points thickened t across (cloth, leaf, canopy); wrap_u joins each row's ends; solid=true skins rows as closed rings into one capped solid (single-point end row tapers to a tip)
  terrain(sx,sy,height,res=128,seed=0,octaves=6,ridged=false,falloff=0..0.5,scale=feature size,flat=(x,y,r) lake basin): solid heightfield, flat ground at z=0
 Ops: add(b,at=) cut(b,at=) intersect(b)  (also a+b, a-b, a*b)  mirror(x|y|z) array(n,step) radial(n,r=,axis=)
  bevel(vertical|top_rim|bottom_rim|outer_rim|rim|convex|all, w, segs=1; on a prism vertical rounds inner corners too) fillet(same args, segs=4) shell(t,open_top=true) solidify(t) offset(t) subsurf(levels)

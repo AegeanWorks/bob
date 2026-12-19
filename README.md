@@ -135,7 +135,8 @@ More scenes are in [examples/](examples).
 ## What it does
 
 - **Modeling:** boxes, cylinders, cones, spheres, tori, revolve, extrude, tubes and terrain, with
-  sweeps along 3D paths, lofts through cross-sections, thickened sheets and spline and Bezier
+  sweeps along 3D paths, lofts through cross-sections, thickened sheets and `sheet(..., solid=true)`
+  ring stacks, and spline and Bezier
   curves for organic parts. Union, cut and intersect with exact local booleans and a BSP
   fallback. Bevel, shell, solidify, subdivision surface, mirror, array and radial copies.
 - **Checks:** every part reports watertightness, non-manifold and boundary edges, shell count,
