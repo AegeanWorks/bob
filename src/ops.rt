@@ -444,41 +444,56 @@ pub fn bevel(m: &Mesh, sel: &str, w: Real, segs: usize) -> Mesh {
             }
         }
     }
-    let mut split: Vec<Vec<usize>> = Vec::new();
-    for b in work {
-        if b.len() > 64 {
-            let mut i = 0;
-            while i < b.len() {
-                let mut chunk = Vec::new();
-                while chunk.len() < 64 && i < b.len() {
-                    chunk.push((*b.at(i)));
-                    i = i.plus(1);
-                }
-                split.push(chunk);
-            }
-        } else {
-            split.push(b);
-        }
-    }
-    work = split;
     while let Some(b) = work.pop() {
-        let mut c = Mesh::new();
-        for j in &b {
-            c.append(&(*cutters.at(*j)).0);
+        let fill = (*cutters.at((*b.at(0)))).1;
+        let mut accepted = false;
+        if b.len() > 64 {
+            let old = out.clone();
+            let mut end = b.len();
+            while end > 0 {
+                let start = if end > 64 { end.minus(64) } else { 0 };
+                let mut c = Mesh::new();
+                let mut j = start;
+                while j < end {
+                    let idx = (*b.at(j));
+                    c.append(&(*cutters.at(idx)).0);
+                    j = j.plus(1);
+                }
+                out = boolean(&out, &c, if fill { Op::Union } else { Op::Subtract });
+                end = start;
+            }
+            if bevel_ok(&r0, &out) {
+                accepted = true;
+            } else {
+                out = old;
+            }
         }
-        let next = boolean(&out, &c, if (*cutters.at((*b.at(0)))).1 { Op::Union } else { Op::Subtract });
-        if !r0.watertight || {
-            let r1 = report(&next);
-            r1.watertight && r1.shells == r0.shells && r1.genus == r0.genus
-        } {
-            out = next;
-        } else if b.len() > 1 {
-            let h = b.len() / 2;
-            work.push(b[h..].to_vec());
-            work.push(b[..h].to_vec());
+        if !accepted {
+            let mut c = Mesh::new();
+            for j in &b {
+                c.append(&(*cutters.at(*j)).0);
+            }
+            let next = boolean(&out, &c, if fill { Op::Union } else { Op::Subtract });
+            if bevel_ok(&r0, &next) {
+                out = next;
+            } else if b.len() > 1 {
+                let h = b.len() / 2;
+                work.push(b[h..].to_vec());
+                work.push(b[..h].to_vec());
+            }
         }
     }
     out
+}
+
+/// Whether a bevel result keeps the original topology.
+#[inline(never)]
+fn bevel_ok(r0: &Report, m: &Mesh) -> bool {
+    if !r0.watertight {
+        return true;
+    }
+    let r1 = report(m);
+    r1.watertight && r1.shells == r0.shells && r1.genus == r0.genus
 }
 
 /// The vertex of face f farthest from p, preferring the first on a tie.
