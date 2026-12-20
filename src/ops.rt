@@ -449,9 +449,12 @@ pub fn bevel(m: &Mesh, sel: &str, w: Real, segs: usize) -> Mesh {
         if b.len() > 64 {
             let mut i = 0;
             while i < b.len() {
-                let e = if i.plus(64) < b.len() { i.plus(64) } else { b.len() };
-                split.push(b[i..e].to_vec());
-                i = e;
+                let mut chunk = Vec::new();
+                while chunk.len() < 64 && i < b.len() {
+                    chunk.push((*b.at(i)));
+                    i = i.plus(1);
+                }
+                split.push(chunk);
             }
         } else {
             split.push(b);
